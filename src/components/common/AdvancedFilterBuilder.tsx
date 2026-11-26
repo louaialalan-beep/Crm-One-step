@@ -43,28 +43,27 @@ export const AdvancedFilterBuilder: React.FC<AdvancedFilterBuilderProps> = ({
 }) => {
   const { customFields } = useCrm();
 
-  if (!open) return null;
-
-  // Dynamically link filterable fields with custom fields for this module
+  // Dynamically link filterable fields with custom fields, touchpoints, and ad campaigns for this module
   const dynamicFieldOptions = useMemo(() => {
     const base: Array<{ value: string; label: string }> = [
+      { value: 'channel', label: 'نقاط الدخول: قناة الدخول (Touchpoint Channel)' },
+      { value: 'touchpoints_count', label: 'نقاط الدخول: عدد نقاط التماس (Touchpoints Count)' },
+      { value: 'campaign_name', label: 'سجل الحملات الإعلانية: اسم الحملة (Campaign Name)' },
+      { value: 'ad_id', label: 'سجل الحملات الإعلانية: معرّف الإعلان (AD-ID)' },
+      { value: 'utm_source', label: 'سجل الحملات الإعلانية: المصدر (UTM / Source)' },
       { value: 'city', label: 'المدينة / الدولة' },
       { value: 'source', label: 'مصدر الاستقطاب الأساسي' },
       { value: 'phone', label: 'رقم الجوال' },
       { value: 'email', label: 'البريد الإلكتروني' },
       { value: 'notes', label: 'الملاحظات' },
-      { value: 'channel', label: 'قناة الدخول (Touchpoint Channel)' },
-      { value: 'touchpoints_count', label: 'عدد نقاط التماس (Touchpoints Count)' },
-      { value: 'campaign_name', label: 'اسم الحملة الإعلانية (Campaign)' },
-      { value: 'ad_id', label: 'معرّف الإعلان (AD-ID)' },
-      { value: 'utm_source', label: 'مصدر UTM (utm_source)' },
+      { value: 'aiScore', label: 'تقييم التأهيل الذكي (AI Score)' },
     ];
 
     if (moduleKey === 'deals') {
       base.push({ value: 'deal_stage', label: 'مرحلة الصفقة' });
       base.push({ value: 'amount', label: 'قيمة الصفقة' });
     } else if (moduleKey === 'contacts') {
-      base.push({ value: 'company_name', label: 'الشركة المرتبطة' });
+      base.push({ value: 'company_name', label: 'المنشأة / الشركة المرتبطة' });
     } else if (moduleKey === 'accounts') {
       base.push({ value: 'annual_revenue', label: 'الإيراد السنوي' });
     }
@@ -77,50 +76,44 @@ export const AdvancedFilterBuilder: React.FC<AdvancedFilterBuilderProps> = ({
     return base;
   }, [customFields, moduleKey]);
 
-  const toggleChannel = (ch: LeadChannel) => {
-    const exists = filter.channels.includes(ch);
-    onChange({
-      ...filter,
-      channels: exists ? filter.channels.filter((c) => c !== ch) : [...filter.channels, ch],
-    });
-  };
+  if (!open) return null;
 
-  const toggleStage = (st: string) => {
-    const exists = filter.stages.includes(st as LeadStatus);
-    onChange({
-      ...filter,
-      stages: exists
-        ? filter.stages.filter((s) => s !== st)
-        : [...filter.stages, st as LeadStatus],
-    });
-  };
-
-  const toggleTag = (tag: string) => {
-    const exists = filter.tags.includes(tag);
-    onChange({
-      ...filter,
-      tags: exists ? filter.tags.filter((t) => t !== tag) : [...filter.tags, tag],
-    });
-  };
+  const displayedRules: DockedFilterRule[] =
+    filter.rules.length > 0
+      ? filter.rules
+      : [
+          {
+            id: 'default_rule_0',
+            field: 'channel',
+            operator: 'contains',
+            value: '',
+          },
+        ];
 
   const addRule = () => {
     const newRule: DockedFilterRule = {
       id: `rule_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      field: dynamicFieldOptions[0]?.value || 'city',
+      field: dynamicFieldOptions[0]?.value || 'channel',
       operator: 'contains',
       value: '',
     };
-    onChange({ ...filter, rules: [...filter.rules, newRule] });
+    const baseRules = filter.rules.length > 0 ? filter.rules : displayedRules;
+    onChange({ ...filter, rules: [...baseRules, newRule] });
   };
 
   const updateRule = (id: string, patch: Partial<DockedFilterRule>) => {
+    const baseRules = filter.rules.length > 0 ? filter.rules : displayedRules;
     onChange({
       ...filter,
-      rules: filter.rules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      rules: baseRules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
     });
   };
 
   const removeRule = (id: string) => {
+    if (filter.rules.length <= 1) {
+      onChange({ ...filter, rules: [] });
+      return;
+    }
     onChange({
       ...filter,
       rules: filter.rules.filter((r) => r.id !== id),
@@ -300,66 +293,64 @@ export const AdvancedFilterBuilder: React.FC<AdvancedFilterBuilderProps> = ({
           </button>
         </div>
 
-        {filter.rules.length > 0 && (
-          <div className="space-y-2.5 bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0]">
-            {filter.rules.map((rule, idx) => (
-              <div key={rule.id} className="flex flex-wrap items-center gap-2.5">
-                <span className="text-[11px] font-bold text-[#64748B] w-6 text-center">
-                  {idx + 1}.
-                </span>
-                <select
-                  value={rule.field}
-                  onChange={(e) => updateRule(rule.id, { field: e.target.value })}
-                  aria-label="اختر الحقل"
-                  className="px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-[#0F172A] min-w-[180px] focus:outline-none focus:border-[#2563EB]"
-                >
-                  {dynamicFieldOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+        <div className="space-y-2.5 bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0]">
+          {displayedRules.map((rule, idx) => (
+            <div key={rule.id} className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[11px] font-bold text-[#64748B] w-6 text-center">
+                {idx + 1}.
+              </span>
+              <select
+                value={rule.field}
+                onChange={(e) => updateRule(rule.id, { field: e.target.value })}
+                aria-label="اختر الحقل"
+                className="px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-[#0F172A] min-w-[180px] focus:outline-none focus:border-[#2563EB]"
+              >
+                {dynamicFieldOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
 
-                <select
-                  value={rule.operator}
-                  onChange={(e) => updateRule(rule.id, { operator: e.target.value as DynamicRuleOperator })}
-                  aria-label="المعامل"
-                  className="px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-[#0F172A] min-w-[140px] focus:outline-none focus:border-[#2563EB]"
-                >
-                  {STANDARD_OPERATORS.map((op) => (
-                    <option key={op.value} value={op.value}>
-                      {op.label}
-                    </option>
-                  ))}
-                </select>
+              <select
+                value={rule.operator}
+                onChange={(e) => updateRule(rule.id, { operator: e.target.value as DynamicRuleOperator })}
+                aria-label="المعامل"
+                className="px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-[#0F172A] min-w-[140px] focus:outline-none focus:border-[#2563EB]"
+              >
+                {STANDARD_OPERATORS.map((op) => (
+                  <option key={op.value} value={op.value}>
+                    {op.label}
+                  </option>
+                ))}
+              </select>
 
-                {rule.operator !== 'empty' ? (
-                  <input
-                    type="text"
-                    value={rule.value}
-                    onChange={(e) => updateRule(rule.id, { value: e.target.value })}
-                    placeholder="أدخل قيمة الشرط..."
-                    aria-label="قيمة الشرط"
-                    className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
-                  />
-                ) : (
-                  <div className="flex-1 text-xs text-[#64748B] italic px-2">
-                    (يتم التحقق من كون الحقل فارغاً تلقائياً)
-                  </div>
-                )}
+              {rule.operator !== 'empty' ? (
+                <input
+                  type="text"
+                  value={rule.value}
+                  onChange={(e) => updateRule(rule.id, { value: e.target.value })}
+                  placeholder="أدخل قيمة الشرط..."
+                  aria-label="قيمة الشرط"
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-[#E2E8F0] bg-white text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                />
+              ) : (
+                <div className="flex-1 text-xs text-[#64748B] italic px-2">
+                  (يتم التحقق من كون الحقل فارغاً تلقائياً)
+                </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => removeRule(rule.id)}
-                  aria-label="حذف الشرط"
-                  className="p-2 rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => removeRule(rule.id)}
+                aria-label="حذف الشرط"
+                className="p-2 rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );

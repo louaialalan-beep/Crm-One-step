@@ -22,7 +22,7 @@ export const CHANNEL_LABELS: Record<LeadChannel, string> = {
   referral: 'إحالة عميل',
 };
 
-export type QuickFilterKey = 'all' | 'my_leads' | 'unanswered' | 'hot' | 'duplicates';
+export type QuickFilterKey = 'all' | 'my_leads' | 'unanswered' | 'hot' | 'duplicates' | 'converted';
 
 export type DynamicRuleField =
   | 'city'
@@ -260,10 +260,14 @@ function evaluateDynamicRule(lead: Lead, rule: DockedFilterRule): boolean {
   const rawVal = rule.value.trim();
   if (rule.operator !== 'empty' && !rawVal) return true;
 
-  if (rule.field === 'aiScore') {
+  if (rule.field === 'aiScore' || rule.field === 'touchpoints_count') {
+    const leadNum =
+      rule.field === 'aiScore'
+        ? lead.aiScore
+        : Number((lead as unknown as Record<string, unknown>).touchpointsCount ?? (lead.adId || lead.campaign ? 2 : 1));
+    if (rule.operator === 'empty') return leadNum === 0;
     const targetNum = Number(rawVal);
     if (!Number.isFinite(targetNum)) return true;
-    const leadNum = lead.aiScore;
     if (rule.operator === 'gte' || rule.operator === 'greater_than') return leadNum >= targetNum;
     if (rule.operator === 'lte' || rule.operator === 'less_than') return leadNum <= targetNum;
     if (rule.operator === 'not_equals') return leadNum !== targetNum;
@@ -273,10 +277,14 @@ function evaluateDynamicRule(lead: Lead, rule: DockedFilterRule): boolean {
   const recordMap = lead as unknown as Record<string, unknown>;
   const resolvedRaw =
     rule.field === 'ad_id'
-      ? lead.adId
+      ? lead.adId ?? ''
       : rule.field === 'campaign_name'
-        ? lead.campaign
-        : recordMap[rule.field] ?? lead.customValues?.[rule.field] ?? '';
+        ? lead.campaign || lead.source || ''
+        : rule.field === 'utm_source'
+          ? recordMap.utmSource ?? lead.source ?? lead.channel ?? ''
+          : rule.field === 'channel'
+            ? `${lead.channel ?? ''} ${lead.channel ? CHANNEL_LABELS[lead.channel] : ''}`
+            : recordMap[rule.field] ?? lead.customValues?.[rule.field] ?? '';
 
   const fieldValue = String(resolvedRaw ?? '').toLowerCase();
   if (rule.operator === 'empty') {
@@ -284,7 +292,7 @@ function evaluateDynamicRule(lead: Lead, rule: DockedFilterRule): boolean {
   }
   const needle = rawVal.toLowerCase();
   if (rule.operator === 'equals') {
-    return fieldValue === needle;
+    return fieldValue === needle || fieldValue.includes(needle);
   }
   if (rule.operator === 'not_equals') {
     return fieldValue !== needle;
@@ -299,7 +307,7 @@ export function hasActiveDockedFilter(filter: DockedFilterCriteria): boolean {
     filter.stages.length > 0 ||
     filter.tags.length > 0 ||
     filter.ownerName !== 'all' ||
-    filter.rules.some((r) => r.value.trim().length > 0)
+    filter.rules.some((r) => r.operator === 'empty' || r.value.trim().length > 0)
   );
 }
 
@@ -320,14 +328,18 @@ export function filterLeads(
     searchQuery,
     dockedFilter,
     duplicateLeadIds,
-    showConverted = true,
+    showConverted = false,
   } = options;
 
   const dupSet = duplicateLeadIds ?? findDuplicateLeads(leads).duplicateLeadIds;
   const queryLower = searchQuery.trim().toLowerCase();
 
   return leads.filter((lead) => {
-    if (!showConverted && lead.converted) return false;
+    if (quickFilter === 'converted') {
+      if (!lead.converted) return false;
+    } else if (!showConverted && lead.converted) {
+      return false;
+    }
 
     // 1. Quick filter
     if (quickFilter === 'my_leads' && !isMyLead(lead.assignedToName, currentUserName)) {
@@ -388,7 +400,7 @@ export function filterLeads(
     }
 
     for (const rule of dockedFilter.rules) {
-      if (rule.value.trim()) {
+      if (rule.operator === 'empty' || rule.value.trim()) {
         checks.push(evaluateDynamicRule(lead, rule));
       }
     }
@@ -407,15 +419,23 @@ export function filterLeads(
 
 export interface ParsedCsvLeadDraft {
   fullName: string;
+  company?: string;
+  jobTitle?: string;
   phone?: string;
   email?: string;
   city?: string;
   source?: string;
   channel: LeadChannel;
   status: LeadStatus;
+  aiScore: number;
+  estimatedValue?: number;
   assignedToName: string;
   tags?: string[];
   notes?: string;
+  rawStatus?: string;
+  rawChannelOrSource?: string;
+  rawAiScore?: string;
+  normalizationNotes: string[];
 }
 
 function splitCsvRow(line: string): string[] {
@@ -432,7 +452,7 @@ function splitCsvRow(line: string): string[] {
       } else {
         inQuotes = !inQuotes;
       }
-    } else if (ch === ',' && !inQuotes) {
+    } else if ((ch === ',' || ch === ';') && !inQuotes) {
       result.push(current.trim());
       current = '';
     } else {
@@ -443,23 +463,239 @@ function splitCsvRow(line: string): string[] {
   return result;
 }
 
-function resolveChannelValue(raw?: string): LeadChannel {
-  const val = (raw ?? '').trim().toLowerCase();
-  if (val.includes('whats') || val.includes('واتساب')) return 'whatsapp';
-  if (val.includes('insta') || val.includes('إنستغرام') || val.includes('انستغرام'))
-    return 'instagram';
-  if (val.includes('mess') || val.includes('ماسنجر')) return 'messenger';
-  if (val.includes('phone') || val.includes('هاتف') || val.includes('اتصال')) return 'phone';
-  if (val.includes('ref') || val.includes('إحالة')) return 'referral';
-  return 'website';
+function resolveChannelAndSource(
+  rawChannel?: string,
+  rawSource?: string
+): { channel: LeadChannel; source: string; note?: string } {
+  const cleanChannel = (rawChannel ?? '').trim();
+  const cleanSource = (rawSource ?? '').trim();
+  const combined = `${cleanChannel} ${cleanSource}`.toLowerCase();
+
+  let channel: LeadChannel = 'website';
+  let matched = false;
+
+  if (
+    combined.includes('whats') ||
+    combined.includes('واتساب') ||
+    combined.includes('واتس') ||
+    combined.includes('ctwa')
+  ) {
+    channel = 'whatsapp';
+    matched = true;
+  } else if (
+    combined.includes('insta') ||
+    combined.includes('إنستغرام') ||
+    combined.includes('انستغرام') ||
+    combined.includes('انستقرام') ||
+    combined.includes('انستا')
+  ) {
+    channel = 'instagram';
+    matched = true;
+  } else if (
+    combined.includes('mess') ||
+    combined.includes('ماسنجر') ||
+    combined.includes('مسنجر') ||
+    combined.includes('facebook') ||
+    combined.includes('فيسبوك') ||
+    combined.includes('ميتا') ||
+    combined.includes('meta')
+  ) {
+    channel = 'messenger';
+    matched = true;
+  } else if (
+    combined.includes('phone') ||
+    combined.includes('مكالمة') ||
+    combined.includes('هاتف') ||
+    combined.includes('اتصال') ||
+    combined.includes('جوال') ||
+    combined.includes('call')
+  ) {
+    channel = 'phone';
+    matched = true;
+  } else if (
+    combined.includes('ref') ||
+    combined.includes('إحالة') ||
+    combined.includes('توصية') ||
+    combined.includes('شريك') ||
+    combined.includes('معرض')
+  ) {
+    channel = 'referral';
+    matched = true;
+  } else if (
+    combined.includes('website') ||
+    combined.includes('موقع') ||
+    combined.includes('ويب') ||
+    combined.includes('تيك توك') ||
+    combined.includes('tiktok') ||
+    combined.includes('سناب') ||
+    combined.includes('snap') ||
+    combined.includes('جوجل') ||
+    combined.includes('google') ||
+    combined.includes('linkedin') ||
+    combined.includes('لينكد')
+  ) {
+    channel = 'website';
+    matched = true;
+  }
+
+  const defaultSourceByChannel: Record<LeadChannel, string> = {
+    whatsapp: 'إعلانات واتساب (CTWA)',
+    instagram: 'إنستغرام Direct',
+    messenger: 'فيسبوك ماسنجر',
+    website: 'نموذج الموقع الإلكتروني',
+    phone: 'مكالمة هاتفية مباشرة',
+    referral: 'توصية عميل / شريك',
+  };
+
+  const resolvedSource =
+    cleanSource ||
+    (cleanChannel &&
+    !['whatsapp', 'instagram', 'messenger', 'website', 'phone', 'referral'].includes(
+      cleanChannel.toLowerCase()
+    )
+      ? cleanChannel
+      : defaultSourceByChannel[channel]);
+
+  const note =
+    !cleanChannel && !cleanSource
+      ? 'القناة والمصدر فارغان ← تم تطبيعهما إلى (الموقع)'
+      : !matched
+      ? `تم ربط المصدر "${resolvedSource}" بقناة (${CHANNEL_LABELS[channel]})`
+      : undefined;
+
+  return { channel, source: resolvedSource, note };
 }
 
-function resolveLeadStatusValue(raw?: string): LeadStatus {
-  const val = (raw ?? '').trim();
-  if (val === 'تم التواصل' || val === 'مؤهل للتحويل' || val === 'غير مهتم') {
-    return val;
+function resolveLeadStatusValue(raw?: string): {
+  status: LeadStatus;
+  note?: string;
+} {
+  const clean = (raw ?? '').trim();
+  if (!clean) {
+    return {
+      status: 'جديد',
+      note: 'الحالة فارغة ← تم تطبيعها إلى "جديد"',
+    };
   }
-  return 'جديد';
+
+  if (
+    clean === 'جديد' ||
+    clean === 'تم التواصل' ||
+    clean === 'مؤهل للتحويل' ||
+    clean === 'غير مهتم'
+  ) {
+    return { status: clean };
+  }
+
+  const lower = clean.toLowerCase();
+
+  // Map qualified variations (e.g., "مؤهل", "مؤهل للمبيعات", "qualified")
+  if (
+    (lower.includes('مؤهل') && !lower.includes('غير')) ||
+    (lower.includes('qualified') && !lower.includes('unqualified')) ||
+    lower.includes('جاهز') ||
+    lower.includes('ساخن') ||
+    lower.includes('hot')
+  ) {
+    return {
+      status: 'مؤهل للتحويل',
+      note: clean !== 'مؤهل للتحويل' ? `تم تطبيع الحالة "${clean}" ← "مؤهل للتحويل"` : undefined,
+    };
+  }
+
+  // Map follow-up / contacted variations (e.g., "تحت المتابعة", "قيد المتابعة", "متابعة", "تم الرد")
+  if (
+    lower.includes('متابعة') ||
+    lower.includes('تواصل') ||
+    lower.includes('تم الرد') ||
+    (lower.includes('مهتم') && !lower.includes('غير')) ||
+    lower.includes('contacted') ||
+    lower.includes('follow') ||
+    lower.includes('progress') ||
+    lower.includes('قيد') ||
+    lower.includes('تحت')
+  ) {
+    return {
+      status: 'تم التواصل',
+      note: clean !== 'تم التواصل' ? `تم تطبيع الحالة "${clean}" ← "تم التواصل"` : undefined,
+    };
+  }
+
+  // Map unqualified / lost variations
+  if (
+    lower.includes('غير مهتم') ||
+    lower.includes('غير مؤهل') ||
+    lower.includes('مستبعد') ||
+    lower.includes('مرفوض') ||
+    lower.includes('ملغي') ||
+    lower.includes('خسارة') ||
+    lower.includes('lost') ||
+    lower.includes('unqualified') ||
+    lower.includes('junk')
+  ) {
+    return {
+      status: 'غير مهتم',
+      note: clean !== 'غير مهتم' ? `تم تطبيع الحالة "${clean}" ← "غير مهتم"` : undefined,
+    };
+  }
+
+  if (lower === 'new' || lower.includes('جديد')) {
+    return {
+      status: 'جديد',
+      note: clean !== 'جديد' ? `تم تطبيع الحالة "${clean}" ← "جديد"` : undefined,
+    };
+  }
+
+  return {
+    status: 'جديد',
+    note: `قيمة حالة غير قياسية "${clean}" ← تم تطبيعها إلى "جديد"`,
+  };
+}
+
+function resolveAiScoreValue(
+  rawScore?: string,
+  status: LeadStatus = 'جديد'
+): { aiScore: number; note?: string } {
+  const clean = (rawScore ?? '').trim();
+  if (clean) {
+    const cleanedNumStr = clean.replace(/[%٪,\s]/g, '');
+    const parsed = Number(cleanedNumStr);
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+      const normalizedNumber =
+        parsed > 0 && parsed <= 1 && clean.includes('.')
+          ? Math.round(parsed * 100)
+          : Math.round(parsed);
+      const clamped = Math.max(0, Math.min(100, normalizedNumber));
+      return {
+        aiScore: clamped,
+        note:
+          clamped !== normalizedNumber
+            ? `تم ضبط درجة AI (${clean}) إلى ${clamped}%`
+            : undefined,
+      };
+    }
+  }
+
+  const fallbackByStatus: Record<LeadStatus, number> = {
+    'مؤهل للتحويل': 88,
+    'تم التواصل': 76,
+    'جديد': 65,
+    'غير مهتم': 35,
+  };
+  const fallback = fallbackByStatus[status] ?? 65;
+  return {
+    aiScore: fallback,
+    note: clean
+      ? `درجة AI غير رقمية "${clean}" ← تم احتساب ${fallback}% تلقائياً`
+      : `درجة AI فارغة ← تم احتساب ${fallback}% حسب الحالة`,
+  };
+}
+
+function resolveEstimatedValue(rawVal?: string): number {
+  const clean = (rawVal ?? '').replace(/[^\d.-]/g, '');
+  if (!clean) return 0;
+  const num = Number(clean);
+  return Number.isFinite(num) && num >= 0 ? Math.round(num) : 0;
 }
 
 export function parseLeadsCsv(csvText: string): ParsedCsvLeadDraft[] {
@@ -468,48 +704,131 @@ export function parseLeadsCsv(csvText: string): ParsedCsvLeadDraft[] {
   const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length < 2) return [];
 
-  const headers = splitCsvRow(lines[0]).map((h) => h.toLowerCase());
-  const idx = (candidates: string[]) =>
-    headers.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+  const headers = splitCsvRow(lines[0]).map((h) => h.toLowerCase().trim());
+  const idx = (candidates: string[]) => {
+    const exact = headers.findIndex((h) => candidates.some((c) => h === c.toLowerCase()));
+    if (exact >= 0) return exact;
+    return headers.findIndex((h) => candidates.some((c) => h.includes(c.toLowerCase())));
+  };
 
-  const nameIdx = idx(['fullname', 'full_name', 'name', 'الاسم']);
-  const phoneIdx = idx(['phone', 'mobile', 'الجوال', 'الهاتف']);
-  const emailIdx = idx(['email', 'البريد']);
+  const nameIdx = idx(['الاسم الكامل', 'اسم العميل', 'fullname', 'full_name', 'name', 'الاسم']);
+  const companyIdx = idx([
+    'اسم الشركة',
+    'الشركة',
+    'المنشأة',
+    'جهة العمل',
+    'company',
+    'company_name',
+    'organization',
+    'account',
+  ]);
+  const jobTitleIdx = idx([
+    'المسمى الوظيفي',
+    'الوظيفة',
+    'المنصب',
+    'jobtitle',
+    'job_title',
+    'title',
+  ]);
+  const phoneIdx = idx(['phone', 'mobile', 'رقم الجوال', 'الجوال', 'الهاتف']);
+  const emailIdx = idx(['email', 'البريد الإلكتروني', 'البريد', 'الإيميل']);
   const cityIdx = idx(['city', 'المدينة', 'الدولة']);
-  const sourceIdx = idx(['source', 'المصدر', 'مصدر الاستقطاب']);
-  const channelIdx = idx(['channel', 'القناة']);
+  const sourceIdx = idx(['source', 'المصدر', 'مصدر الاستقطاب', 'الحملة']);
+  const channelIdx = idx(['channel', 'القناة', 'القناة المفضلة']);
   const statusIdx = idx(['status', 'stage', 'المرحلة', 'الحالة']);
-  const ownerIdx = idx(['assignedtoname', 'owner', 'المالك']);
+  const aiScoreIdx = idx([
+    'درجة التأهيل ai',
+    'درجة التأهيل',
+    'تقييم ai',
+    'نسبة التأهيل',
+    'التقييم',
+    'aiscore',
+    'ai_score',
+    'score',
+  ]);
+  const valueIdx = idx([
+    'القيمة المتوقعة',
+    'القيمة',
+    'الميزانية',
+    'estimatedvalue',
+    'estimated_value',
+    'value',
+    'budget',
+    'amount',
+  ]);
+  const ownerIdx = idx(['assignedtoname', 'owner', 'المالك', 'المسؤول', 'المندوب']);
   const tagsIdx = idx(['tags', 'الوسوم']);
-  const notesIdx = idx(['notes', 'الملاحظات']);
+  const notesIdx = idx(['notes', 'الملاحظات', 'ملاحظات']);
 
   const drafts: ParsedCsvLeadDraft[] = [];
 
   for (let i = 1; i < lines.length; i += 1) {
     const cols = splitCsvRow(lines[i]);
     const fullName = (nameIdx >= 0 ? cols[nameIdx] : cols[0])?.trim() ?? '';
-    if (!fullName) continue;
+    const phone = phoneIdx >= 0 ? (cols[phoneIdx] ?? '').trim() : '';
+    const email = emailIdx >= 0 ? (cols[emailIdx] ?? '').trim() : '';
 
-    const rawTags = tagsIdx >= 0 ? cols[tagsIdx] : '';
+    if (!fullName && !phone && !email) continue;
+
+    const normalizationNotes: string[] = [];
+
+    const rawCompany = companyIdx >= 0 ? (cols[companyIdx] ?? '').trim() : '';
+    const rawJobTitle = jobTitleIdx >= 0 ? (cols[jobTitleIdx] ?? '').trim() : '';
+    const rawChannel = channelIdx >= 0 ? (cols[channelIdx] ?? '').trim() : '';
+    const rawSource = sourceIdx >= 0 ? (cols[sourceIdx] ?? '').trim() : '';
+    const rawStatus = statusIdx >= 0 ? (cols[statusIdx] ?? '').trim() : '';
+    const rawAiScore = aiScoreIdx >= 0 ? (cols[aiScoreIdx] ?? '').trim() : '';
+    const rawValue = valueIdx >= 0 ? (cols[valueIdx] ?? '').trim() : '';
+
+    const { status, note: statusNote } = resolveLeadStatusValue(rawStatus);
+    if (statusNote) normalizationNotes.push(statusNote);
+
+    const { channel, source, note: channelNote } = resolveChannelAndSource(
+      rawChannel,
+      rawSource
+    );
+    if (channelNote) normalizationNotes.push(channelNote);
+
+    const { aiScore, note: aiNote } = resolveAiScoreValue(rawAiScore, status);
+    if (aiNote) normalizationNotes.push(aiNote);
+
+    if (!rawCompany) {
+      normalizationNotes.push('اسم الشركة فارغ (سيُعامل كعميل فردي أو يُستكمل لاحقاً)');
+    }
+
+    const rawTags = tagsIdx >= 0 ? cols[tagsIdx] ?? '' : '';
     const parsedTags = rawTags
       ? rawTags
           .split(/[|،,]/)
           .map((t) => t.trim())
           .filter(Boolean)
-      : undefined;
+      : [];
+
+    // Preserve original CSV status phrasing as a tag when normalized (e.g. "تحت المتابعة" or "مؤهل")
+    if (rawStatus && rawStatus !== status && !parsedTags.includes(rawStatus)) {
+      parsedTags.unshift(rawStatus);
+    }
 
     drafts.push({
-      fullName,
-      phone: phoneIdx >= 0 ? cols[phoneIdx] || undefined : undefined,
-      email: emailIdx >= 0 ? cols[emailIdx] || undefined : undefined,
-      city: cityIdx >= 0 ? cols[cityIdx] || undefined : 'الرياض، السعودية',
-      source: sourceIdx >= 0 ? cols[sourceIdx] || 'استيراد CSV' : 'استيراد CSV',
-      channel: resolveChannelValue(channelIdx >= 0 ? cols[channelIdx] : undefined),
-      status: resolveLeadStatusValue(statusIdx >= 0 ? cols[statusIdx] : undefined),
+      fullName: fullName || 'عميل مستورد بدون اسم',
+      company: rawCompany || undefined,
+      jobTitle: rawJobTitle || undefined,
+      phone: phone || undefined,
+      email: email || undefined,
+      city: (cityIdx >= 0 ? cols[cityIdx] : '')?.trim() || 'الرياض، السعودية',
+      source,
+      channel,
+      status,
+      aiScore,
+      estimatedValue: resolveEstimatedValue(rawValue),
       assignedToName:
         (ownerIdx >= 0 ? cols[ownerIdx] : '')?.trim() || 'سلمان القحطاني',
-      tags: parsedTags,
-      notes: notesIdx >= 0 ? cols[notesIdx] || undefined : undefined,
+      tags: parsedTags.length > 0 ? parsedTags : undefined,
+      notes: (notesIdx >= 0 ? cols[notesIdx] : '')?.trim() || undefined,
+      rawStatus: rawStatus || undefined,
+      rawChannelOrSource: rawChannel || rawSource || undefined,
+      rawAiScore: rawAiScore || undefined,
+      normalizationNotes,
     });
   }
 
@@ -528,13 +847,14 @@ export function exportLeadsToCsv(leads: Lead[]): string {
   const header = [
     'المعرف الفريد',
     'الاسم الكامل',
+    'اسم الشركة',
     'الجوال',
     'البريد الإلكتروني',
     'القناة المفضلة',
     'المدينة / الدولة',
     'مصدر الاستقطاب الأساسي',
     'المرحلة',
-    'تقييم AI',
+    'درجة التأهيل AI',
     'مالك السجل',
     'الوسوم',
     'الملاحظات',
@@ -544,13 +864,14 @@ export function exportLeadsToCsv(leads: Lead[]): string {
     [
       lead.unique_id,
       lead.fullName,
+      lead.company ?? '',
       lead.phone ?? '',
       lead.email ?? '',
       lead.channel ? CHANNEL_LABELS[lead.channel] : '',
       lead.city ?? '',
       lead.source ?? '',
       lead.status,
-      lead.aiScore,
+      `${lead.aiScore}%`,
       lead.assignedToName,
       (lead.tags ?? []).join(' | '),
       lead.notes ?? '',

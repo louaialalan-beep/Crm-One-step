@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Clock, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { useCrm } from '../../context/CrmContext';
 import type { LeadChannel, LeadStatus } from '../../types/crm';
 import {
   CHANNEL_LABELS,
@@ -21,7 +22,12 @@ interface DockedFilterPanelProps {
   onClose: () => void;
 }
 
-const RULE_FIELD_OPTIONS: Array<{ value: DynamicRuleField; label: string }> = [
+const BASE_RULE_FIELD_OPTIONS: Array<{ value: DynamicRuleField; label: string }> = [
+  { value: 'channel', label: 'نقاط الدخول: قناة الدخول (Touchpoint Channel)' },
+  { value: 'touchpoints_count', label: 'نقاط الدخول: عدد نقاط التماس (Touchpoints Count)' },
+  { value: 'campaign_name', label: 'سجل الحملات الإعلانية: اسم الحملة (Campaign Name)' },
+  { value: 'ad_id', label: 'سجل الحملات الإعلانية: معرّف الإعلان (AD-ID)' },
+  { value: 'utm_source', label: 'سجل الحملات الإعلانية: المصدر (UTM / Source)' },
   { value: 'city', label: 'المدينة / الدولة' },
   { value: 'source', label: 'مصدر الاستقطاب الأساسي' },
   { value: 'phone', label: 'رقم الجوال' },
@@ -33,8 +39,10 @@ const RULE_FIELD_OPTIONS: Array<{ value: DynamicRuleField; label: string }> = [
 const RULE_OPERATOR_OPTIONS: Array<{ value: DynamicRuleOperator; label: string }> = [
   { value: 'contains', label: 'يحتوي على' },
   { value: 'equals', label: 'يساوي' },
-  { value: 'gte', label: 'أكبر من أو يساوي' },
-  { value: 'lte', label: 'أقل من أو يساوي' },
+  { value: 'not_equals', label: 'لا يساوي' },
+  { value: 'greater_than', label: 'أكبر من' },
+  { value: 'less_than', label: 'أصغر من' },
+  { value: 'empty', label: 'فارغ' },
 ];
 
 export const DockedFilterPanel: React.FC<DockedFilterPanelProps> = ({
@@ -45,6 +53,18 @@ export const DockedFilterPanel: React.FC<DockedFilterPanelProps> = ({
   onChange,
   onClose,
 }) => {
+  const { customFields } = useCrm();
+
+  const ruleFieldOptions = useMemo(() => {
+    const customOpts = customFields
+      .filter((cf) => cf.module === 'leads')
+      .map((cf) => ({
+        value: cf.fieldKey as DynamicRuleField,
+        label: `${cf.label} (حقل مخصص)`,
+      }));
+    return [...BASE_RULE_FIELD_OPTIONS, ...customOpts];
+  }, [customFields]);
+
   if (!open) return null;
 
   const toggleChannel = (ch: LeadChannel) => {
@@ -71,24 +91,42 @@ export const DockedFilterPanel: React.FC<DockedFilterPanelProps> = ({
     });
   };
 
+  const displayedRules: DockedFilterRule[] =
+    filter.rules.length > 0
+      ? filter.rules
+      : [
+          {
+            id: 'lead_default_rule_0',
+            field: 'channel',
+            operator: 'contains',
+            value: '',
+          },
+        ];
+
   const addRule = () => {
     const newRule: DockedFilterRule = {
       id: `rule_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      field: 'city',
+      field: 'channel',
       operator: 'contains',
       value: '',
     };
-    onChange({ ...filter, rules: [...filter.rules, newRule] });
+    const baseRules = filter.rules.length > 0 ? filter.rules : displayedRules;
+    onChange({ ...filter, rules: [...baseRules, newRule] });
   };
 
   const updateRule = (id: string, patch: Partial<DockedFilterRule>) => {
+    const baseRules = filter.rules.length > 0 ? filter.rules : displayedRules;
     onChange({
       ...filter,
-      rules: filter.rules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      rules: baseRules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
     });
   };
 
   const removeRule = (id: string) => {
+    if (filter.rules.length <= 1) {
+      onChange({ ...filter, rules: [] });
+      return;
+    }
     onChange({
       ...filter,
       rules: filter.rules.filter((r) => r.id !== id),
@@ -265,7 +303,9 @@ export const DockedFilterPanel: React.FC<DockedFilterPanelProps> = ({
       {/* Dynamic Criteria Rules */}
       <div className="border-t border-[#E2E8F0] pt-3 space-y-2">
         <div className="flex items-center justify-between">
-          <p className="text-[11px] font-semibold text-[#64748B]">شروط الحقول المخصصة</p>
+          <p className="text-[11px] font-semibold text-[#64748B]">
+            شروط التصفية المتقدمة (نقاط الدخول + سجل الحملات الإعلانية + الحقول المخصصة)
+          </p>
           <button
             type="button"
             onClick={addRule}
@@ -276,38 +316,38 @@ export const DockedFilterPanel: React.FC<DockedFilterPanelProps> = ({
           </button>
         </div>
 
-        {filter.rules.length > 0 && (
-          <div className="space-y-2">
-            {filter.rules.map((rule) => (
-              <div key={rule.id} className="flex flex-wrap items-center gap-2">
-                <select
-                  value={rule.field}
-                  onChange={(e) =>
-                    updateRule(rule.id, { field: e.target.value as DynamicRuleField })
-                  }
-                  aria-label="حقل الشرط"
-                  className="input-control h-8 px-2.5 text-[12px]"
-                >
-                  {RULE_FIELD_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={rule.operator}
-                  onChange={(e) =>
-                    updateRule(rule.id, { operator: e.target.value as DynamicRuleOperator })
-                  }
-                  aria-label="معامل المقارنة"
-                  className="input-control h-8 px-2.5 text-[12px]"
-                >
-                  {RULE_OPERATOR_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+        <div className="space-y-2">
+          {displayedRules.map((rule) => (
+            <div key={rule.id} className="flex flex-wrap items-center gap-2">
+              <select
+                value={rule.field}
+                onChange={(e) =>
+                  updateRule(rule.id, { field: e.target.value as DynamicRuleField })
+                }
+                aria-label="حقل الشرط"
+                className="input-control h-8 px-2.5 text-[12px]"
+              >
+                {ruleFieldOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={rule.operator}
+                onChange={(e) =>
+                  updateRule(rule.id, { operator: e.target.value as DynamicRuleOperator })
+                }
+                aria-label="معامل المقارنة"
+                className="input-control h-8 px-2.5 text-[12px]"
+              >
+                {RULE_OPERATOR_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              {rule.operator !== 'empty' ? (
                 <input
                   type="text"
                   value={rule.value}
@@ -316,18 +356,22 @@ export const DockedFilterPanel: React.FC<DockedFilterPanelProps> = ({
                   aria-label="قيمة الشرط"
                   className="input-control h-8 flex-1 min-w-[160px] px-2.5 text-[12px]"
                 />
-                <button
-                  type="button"
-                  onClick={() => removeRule(rule.id)}
-                  aria-label="حذف الشرط"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded border border-[#E2E8F0] text-[#64748B] hover:bg-[#FFF1F2] hover:text-[#F43F5E]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+              ) : (
+                <span className="flex-1 text-[11px] text-[#64748B] px-2">
+                  (التحقق من كون الحقل فارغاً)
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => removeRule(rule.id)}
+                aria-label="حذف الشرط"
+                className="inline-flex h-8 w-8 items-center justify-center rounded border border-[#E2E8F0] text-[#64748B] hover:bg-[#FFF1F2] hover:text-[#F43F5E]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );

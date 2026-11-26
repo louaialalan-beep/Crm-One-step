@@ -48,6 +48,12 @@ import {
   executeCustomFunctionInSandbox,
   getCustomFunctionsForOrg,
 } from '../utils/customFunctionsEngine';
+import {
+  createSeedBlueprints as createSharedSeedBlueprints,
+  getOrgBlueprintsList,
+  normalizeBlueprintDefinition,
+  notifyBlueprintsUpdated,
+} from '../utils/leadsBlueprintEngine';
 
 // ============================================================================
 // TYPES & INTERFACES
@@ -775,43 +781,25 @@ export const BlueprintBuilderPage: React.FC = () => {
 
   const storageKey = `riwaq_zoho_blueprints_v2_${currentOrgId}`;
 
-  // Load blueprints for currentOrgId
-  const [blueprints, setBlueprints] = useState<BlueprintDefinition[]>(() => {
-    try {
-      const saved = localStorage.getItem(`riwaq_zoho_blueprints_v2_${currentOrgId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return currentOrgId === 'org_riwaq_main' ? createSeedBlueprints(currentOrgId) : [];
-  });
-
-  // View step: 'list' (Blueprints table) or 'editor' (Visual Flowchart Builder)
-  const [viewStep, setViewStep] = useState<'list' | 'editor'>('list');
-  const [activeBlueprintId, setActiveBlueprintId] = useState<string>(
-    () => (currentOrgId === 'org_riwaq_main' ? 'bp_enterprise_deals' : ''),
+  // Load blueprints for currentOrgId (works for all organizations and normalizes canvas stages)
+  const [blueprints, setBlueprints] = useState<BlueprintDefinition[]>(() =>
+    getOrgBlueprintsList(currentOrgId)
   );
+
+  // View step: 'editor' (Visual Flowchart Builder) or 'list' (Blueprints table)
+  const [viewStep, setViewStep] = useState<'list' | 'editor'>('editor');
+  const [activeBlueprintId, setActiveBlueprintId] = useState<string>(() => {
+    const list = getOrgBlueprintsList(currentOrgId);
+    const leadBp = list.find((b) => b.id === 'bp_lead_qualification' || b.module.includes('العملاء'));
+    return leadBp?.id ?? list[0]?.id ?? 'bp_lead_qualification';
+  });
 
   // Sync when switching organizations
   useEffect(() => {
-    let loaded: BlueprintDefinition[] = [];
-    try {
-      const saved = localStorage.getItem(`riwaq_zoho_blueprints_v2_${currentOrgId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) loaded = parsed;
-      } else if (currentOrgId === 'org_riwaq_main') {
-        loaded = createSeedBlueprints(currentOrgId);
-      }
-    } catch {
-      loaded = currentOrgId === 'org_riwaq_main' ? createSeedBlueprints(currentOrgId) : [];
-    }
+    const loaded = getOrgBlueprintsList(currentOrgId);
     setBlueprints(loaded);
-    setViewStep('list');
-    setActiveBlueprintId(loaded[0]?.id ?? '');
+    const leadBp = loaded.find((b) => b.id === 'bp_lead_qualification' || b.module.includes('العملاء'));
+    setActiveBlueprintId(leadBp?.id ?? loaded[0]?.id ?? '');
 
     if (firebaseUser) {
       const ref = doc(db, 'organizations', currentOrgId, 'settings', 'blueprints_definitions');
@@ -819,9 +807,16 @@ export const BlueprintBuilderPage: React.FC = () => {
         .then((snap) => {
           if (snap.exists()) {
             const data = snap.data();
-            if (Array.isArray(data.items)) {
-              setBlueprints(data.items as BlueprintDefinition[]);
-              localStorage.setItem(`riwaq_zoho_blueprints_v2_${currentOrgId}`, JSON.stringify(data.items));
+            if (Array.isArray(data.items) && data.items.length > 0) {
+              const normalized = (data.items as BlueprintDefinition[]).map((b) =>
+                normalizeBlueprintDefinition(b, currentOrgId)
+              );
+              setBlueprints(normalized);
+              localStorage.setItem(
+                `riwaq_zoho_blueprints_v2_${currentOrgId}`,
+                JSON.stringify(normalized)
+              );
+              notifyBlueprintsUpdated();
             }
           }
         })
@@ -839,6 +834,7 @@ export const BlueprintBuilderPage: React.FC = () => {
     setBlueprints(nextList);
     try {
       localStorage.setItem(storageKey, JSON.stringify(nextList));
+      notifyBlueprintsUpdated();
     } catch {
       // ignore quota errors
     }
@@ -1046,6 +1042,7 @@ export const BlueprintBuilderPage: React.FC = () => {
     setBlueprints(nextList);
     try {
       localStorage.setItem(storageKey, JSON.stringify(nextList));
+      notifyBlueprintsUpdated();
     } catch {
       // ignore
     }
@@ -1415,40 +1412,103 @@ export const BlueprintBuilderPage: React.FC = () => {
     }
   };
 
+  const fitAndCenterCanvas = (stagesList?: BlueprintStageNode[], showToastMsg = false) => {
+    const bpStages = stagesList ?? activeBlueprint?.stages ?? [];
+    const placed = bpStages.filter((s) => s.onCanvas);
+    if (placed.length === 0) {
+      setZoom(0.95);
+      setPan({ x: 24, y: 24 });
+      return;
+    }
+
+    const minX = Math.min(...placed.map((s) => s.x));
+    const maxX = Math.max(...placed.map((s) => s.x + 216));
+    const minY = Math.min(...placed.map((s) => s.y));
+    const maxY = Math.max(...placed.map((s) => s.y + 96));
+
+    const padX = 56;
+    const padY = 74;
+    const graphW = Math.max(280, maxX - minX + padX * 2);
+    const graphH = Math.max(220, maxY - minY + padY * 2);
+
+    const viewW = canvasContainerRef.current?.clientWidth || 680;
+    const viewH = canvasContainerRef.current?.clientHeight || 520;
+
+    const computedZoom = Math.min(
+      1.02,
+      Math.max(0.5, Number(Math.min(viewW / graphW, viewH / graphH).toFixed(2)))
+    );
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    const nextPanX = Math.round(viewW / 2 - centerX * computedZoom);
+    const nextPanY = Math.round(viewH / 2 - centerY * computedZoom);
+
+    setZoom(computedZoom);
+    setPan({ x: nextPanX, y: nextPanY });
+
+    if (showToastMsg) {
+      showToast('تم ضبط المركز وملاءمة جميع عقد المخطط وأسهم الانتقالات داخل اللوحة.', 'info');
+    }
+  };
+
+  // Auto-center canvas whenever entering editor or switching activeBlueprint
+  useEffect(() => {
+    if (viewStep !== 'editor' || !activeBlueprint) return;
+    // Ensure at least the first stages are placed on canvas if none were placed
+    const hasPlaced = activeBlueprint.stages.some((s) => s.onCanvas);
+    if (!hasPlaced && activeBlueprint.stages.length > 0) {
+      const hydrated = activeBlueprint.stages.map((s, idx) => ({
+        ...s,
+        onCanvas: idx < 5,
+        x: 50 + (idx % 3) * 280,
+        y: 85 + Math.floor(idx / 3) * 175,
+      }));
+      updateActiveBlueprint((bp) => ({ ...bp, stages: hydrated }));
+      window.requestAnimationFrame(() => fitAndCenterCanvas(hydrated, false));
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      fitAndCenterCanvas(activeBlueprint.stages, false);
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [viewStep, activeBlueprintId]);
+
   const handleAutoArrangeCanvas = () => {
     if (!activeBlueprint) return;
     const canvasStages = activeBlueprint.stages.filter((s) => s.onCanvas);
     const normalStages = canvasStages.filter((s) => s.category !== 'won' && s.category !== 'lost');
     const terminalStages = canvasStages.filter((s) => s.category === 'won' || s.category === 'lost');
 
+    const ordered = [...normalStages, ...terminalStages];
+    const cols = ordered.length <= 4 ? 2 : 3;
+
     const arrangedMap = new Map<string, { x: number; y: number }>();
-    normalStages.forEach((st, idx) => {
-      const col = idx % 5;
-      const row = Math.floor(idx / 5);
+    ordered.forEach((st, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
       arrangedMap.set(st.id, {
-        x: 75 + col * 295,
-        y: 185 + row * 210,
+        x: 50 + col * 280,
+        y: 80 + row * 175,
       });
     });
 
-    const termX = 75 + Math.min(normalStages.length, 5) * 295;
-    terminalStages.forEach((st, idx) => {
-      arrangedMap.set(st.id, {
-        x: Math.max(380, termX),
-        y: 105 + idx * 185,
-      });
+    const nextStages = activeBlueprint.stages.map((s) => {
+      const pos = arrangedMap.get(s.id);
+      return pos ? { ...s, x: pos.x, y: pos.y } : s;
     });
 
     updateActiveBlueprint((bp) => ({
       ...bp,
-      stages: bp.stages.map((s) => {
-        const pos = arrangedMap.get(s.id);
-        return pos ? { ...s, x: pos.x, y: pos.y } : s;
-      }),
+      stages: nextStages,
     }));
-    setPan({ x: 20, y: 20 });
-    setZoom(0.95);
-    showToast('تم تنسيق وترتيب عقد المخطط البصري تلقائياً.', 'success');
+
+    window.requestAnimationFrame(() => {
+      fitAndCenterCanvas(nextStages, false);
+    });
+    showToast('تم تنسيق وترتيب عقد الحالات وأسهم الانتقالات تلقائياً وسط اللوحة.', 'success');
   };
 
   // Create New Custom Stage
@@ -1754,7 +1814,10 @@ export const BlueprintBuilderPage: React.FC = () => {
         const pairIdx = pairCounter.get(pairKey) ?? 0;
         pairCounter.set(pairKey, pairIdx + 1);
 
-        const isBackwardOrLoop = to.x < from.x - 20 || tr.tone === 'loop';
+        const isNextRow = to.y > from.y + 60 && tr.tone !== 'loop';
+        const isSameColumnBelow = Math.abs(to.x - from.x) < 40 && to.y > from.y;
+        const isBackwardOrLoop =
+          tr.tone === 'loop' || (!isNextRow && to.x < from.x - 20);
 
         let startX: number;
         let startY: number;
@@ -1764,12 +1827,33 @@ export const BlueprintBuilderPage: React.FC = () => {
         let midX: number;
         let midY: number;
 
-        if (!isBackwardOrLoop) {
+        if (isSameColumnBelow) {
+          // Vertical connection from bottom of source to top of target
+          startX = from.x + NODE_WIDTH / 2 + (pairIdx > 0 ? pairIdx * 22 : 0);
+          startY = from.y + NODE_HEIGHT;
+          endX = to.x + NODE_WIDTH / 2 + (pairIdx > 0 ? pairIdx * 22 : 0);
+          endY = to.y;
+          const dy = Math.max(35, Math.abs(endY - startY) * 0.45);
+          pathD = `M ${startX} ${startY} C ${startX} ${startY + dy}, ${endX} ${endY - dy}, ${endX} ${endY}`;
+          midX = (startX + endX) / 2;
+          midY = (startY + endY) / 2;
+        } else if (isNextRow && to.x < from.x) {
+          // Row-wrap forward transition from bottom of upper-row node to top of lower-row node
+          startX = from.x + NODE_WIDTH / 2;
+          startY = from.y + NODE_HEIGHT;
+          endX = to.x + NODE_WIDTH / 2;
+          endY = to.y;
+          const midRowY = (startY + endY) / 2;
+          pathD = `M ${startX} ${startY} C ${startX} ${midRowY}, ${endX} ${midRowY}, ${endX} ${endY}`;
+          midX = (startX + endX) / 2;
+          midY = midRowY;
+        } else if (!isBackwardOrLoop) {
+          // Standard left-to-right forward curve
           startX = from.x + NODE_WIDTH;
           startY = from.y + NODE_HEIGHT / 2 + (pairIdx > 0 ? pairIdx * 24 : 0);
           endX = to.x;
           endY = to.y + NODE_HEIGHT / 2 + (pairIdx > 0 ? pairIdx * 24 : 0);
-          const dx = Math.max(60, Math.abs(endX - startX) * 0.45);
+          const dx = Math.max(55, Math.abs(endX - startX) * 0.45);
           pathD = `M ${startX} ${startY} C ${startX + dx} ${startY}, ${endX - dx} ${endY}, ${endX} ${endY}`;
           midX = (startX + endX) / 2;
           midY = (startY + endY) / 2 + (pairIdx > 0 ? pairIdx * 18 : 0);
@@ -1779,10 +1863,10 @@ export const BlueprintBuilderPage: React.FC = () => {
           startY = from.y + NODE_HEIGHT;
           endX = to.x + NODE_WIDTH / 2;
           endY = to.y + NODE_HEIGHT;
-          const archY = Math.max(startY, endY) + 95 + pairIdx * 35;
+          const archY = Math.max(startY, endY) + 85 + pairIdx * 32;
           pathD = `M ${startX} ${startY} C ${startX} ${archY}, ${endX} ${archY}, ${endX} ${endY}`;
           midX = (startX + endX) / 2;
-          midY = archY - 22;
+          midY = archY - 20;
         }
 
         return {
@@ -1840,7 +1924,7 @@ export const BlueprintBuilderPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const seeded = createSeedBlueprints(currentOrgId);
+                  const seeded = createSharedSeedBlueprints(currentOrgId) ?? createSeedBlueprints(currentOrgId);
                   void persistBlueprintsList(seeded, seeded[0]);
                   showToast('تم تحميل 3 مخططات بلوبرينت قياسية جاهزة للمؤسسة.', 'success');
                 }}
@@ -2588,7 +2672,21 @@ export const BlueprintBuilderPage: React.FC = () => {
           <div className="h-5 w-px bg-[#E2E8F0] hidden sm:block" />
 
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {blueprints.length > 1 && (
+                <select
+                  aria-label="تبديل مخطط البلوبرينت"
+                  value={activeBlueprint.id}
+                  onChange={(e) => setActiveBlueprintId(e.target.value)}
+                  className="h-8 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-bold text-[#0F172A] focus:border-[#2563EB] focus:outline-none cursor-pointer max-w-[260px]"
+                >
+                  {blueprints.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.module})
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="text"
                 value={activeBlueprint.name}
@@ -2596,7 +2694,7 @@ export const BlueprintBuilderPage: React.FC = () => {
                   updateActiveBlueprint((bp) => ({ ...bp, name: e.target.value }))
                 }
                 aria-label="اسم البلوبرينت"
-                className="truncate rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-bold text-[#0F172A] hover:border-[#CBD5E1] focus:border-[#2563EB] focus:bg-white focus:outline-none max-w-[260px] sm:max-w-[340px]"
+                className="truncate rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-bold text-[#0F172A] hover:border-[#CBD5E1] focus:border-[#2563EB] focus:bg-white focus:outline-none max-w-[240px] sm:max-w-[300px]"
               />
               <span className="hidden md:inline-flex items-center rounded-md bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-bold text-[#2563EB] border border-[#BFDBFE] shrink-0">
                 {activeBlueprint.module} • {activeBlueprint.linkedField}
@@ -2793,6 +2891,7 @@ export const BlueprintBuilderPage: React.FC = () => {
            ================================================================== */}
         <main
           ref={canvasContainerRef}
+          dir="ltr"
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
           onMouseUp={handleCanvasMouseUp}
@@ -2810,7 +2909,10 @@ export const BlueprintBuilderPage: React.FC = () => {
         >
           {/* Floating Top-Right Canvas Helper Banner when Connecting */}
           {connectingFromStageId && (
-            <div className="absolute top-3 right-1/2 translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-[#2563EB] bg-[#0F172A] px-4 py-1.5 text-xs font-bold text-white shadow-lg">
+            <div
+              dir="rtl"
+              className="absolute top-3 right-1/2 translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-[#2563EB] bg-[#0F172A] px-4 py-1.5 text-xs font-bold text-white shadow-lg"
+            >
               <Link2 className="h-3.5 w-3.5 text-[#60A5FA]" />
               <span>
                 وضع الربط السريع: انقر الآن على المرحلة المستهدفة لإنشاء انتقال جديد...
@@ -2829,10 +2931,13 @@ export const BlueprintBuilderPage: React.FC = () => {
           )}
 
           {/* Floating Zoom & Canvas Controls */}
-          <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1 rounded-xl border border-[#CBD5E1] bg-white/95 p-1.5 shadow-md backdrop-blur-xs">
+          <div
+            dir="rtl"
+            className="absolute bottom-4 right-4 z-20 flex items-center gap-1 rounded-xl border border-[#CBD5E1] bg-white/95 p-1.5 shadow-md backdrop-blur-xs"
+          >
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
               title="تصغير (Zoom Out)"
               className="flex h-7 w-7 items-center justify-center rounded-lg text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
             >
@@ -2852,11 +2957,8 @@ export const BlueprintBuilderPage: React.FC = () => {
             <div className="h-4 w-px bg-[#E2E8F0] mx-0.5" />
             <button
               type="button"
-              onClick={() => {
-                setZoom(0.95);
-                setPan({ x: 20, y: 20 });
-              }}
-              title="إعادة ضبط العرض"
+              onClick={() => fitAndCenterCanvas(activeBlueprint.stages, true)}
+              title="ضبط المركز وملاءمة جميع عقد الحالات داخل اللوحة"
               className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-[#475569] hover:bg-[#F1F5F9] cursor-pointer"
             >
               <Maximize2 className="h-3 w-3" />
@@ -2864,7 +2966,7 @@ export const BlueprintBuilderPage: React.FC = () => {
             </button>
           </div>
 
-          {/* Transformed Canvas Plane (LTR coordinate space for crisp SVG + Node alignment) */}
+          {/* Transformed Canvas Plane (Anchored to top-0 left-0 in LTR coordinate space for crisp SVG + Node alignment) */}
           <div
             dir="ltr"
             data-canvas-bg="true"
@@ -2874,7 +2976,7 @@ export const BlueprintBuilderPage: React.FC = () => {
               width: '2400px',
               height: '1400px',
             }}
-            className="relative"
+            className="absolute top-0 left-0"
           >
             {/* SVG Layer for Curved Arrows */}
             <svg
@@ -3504,18 +3606,18 @@ export const BlueprintBuilderPage: React.FC = () => {
                         </div>
                       )}
 
-                      <div className="flex gap-1.5">
+                      <div className="flex items-center gap-1.5">
                         <input
                           type="text"
                           value={newMandatoryFieldName}
                           onChange={(e) => setNewMandatoryFieldName(e.target.value)}
                           placeholder="اسم الحقل الإلزامي..."
-                          className="h-8 flex-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+                          className="h-8 min-w-0 flex-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
                         />
                         <select
                           value={newMandatoryFieldType}
                           onChange={(e) => setNewMandatoryFieldType(e.target.value)}
-                          className="h-8 rounded-lg border border-[#CBD5E1] bg-white px-2 text-xs"
+                          className="h-8 shrink-0 rounded-lg border border-[#CBD5E1] bg-white px-2 text-xs"
                         >
                           <option value="نص">نص</option>
                           <option value="عملة (SAR)">عملة</option>
@@ -3541,7 +3643,7 @@ export const BlueprintBuilderPage: React.FC = () => {
                             }));
                             setNewMandatoryFieldName('');
                           }}
-                          className="h-8 rounded-lg bg-[#2563EB] px-2.5 text-xs font-bold text-white hover:bg-[#1D4ED8] cursor-pointer"
+                          className="h-8 shrink-0 whitespace-nowrap rounded-lg bg-[#2563EB] px-3 text-xs font-bold text-white hover:bg-[#1D4ED8] cursor-pointer"
                         >
                           + إضافة
                         </button>
@@ -3650,13 +3752,13 @@ export const BlueprintBuilderPage: React.FC = () => {
                         </div>
                       )}
 
-                      <div className="flex gap-1.5">
+                      <div className="flex items-center gap-1.5">
                         <input
                           type="text"
                           value={newChecklistText}
                           onChange={(e) => setNewChecklistText(e.target.value)}
                           placeholder="أضف بند تحقق يلتزم به المندوب..."
-                          className="h-8 flex-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
+                          className="h-8 min-w-0 flex-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs"
                         />
                         <button
                           type="button"
@@ -3675,7 +3777,7 @@ export const BlueprintBuilderPage: React.FC = () => {
                             }));
                             setNewChecklistText('');
                           }}
-                          className="h-8 rounded-lg bg-[#2563EB] px-3 text-xs font-bold text-white hover:bg-[#1D4ED8] cursor-pointer"
+                          className="h-8 shrink-0 whitespace-nowrap rounded-lg bg-[#2563EB] px-3 text-xs font-bold text-white hover:bg-[#1D4ED8] cursor-pointer"
                         >
                           + إضافة
                         </button>

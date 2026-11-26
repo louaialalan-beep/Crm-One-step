@@ -872,7 +872,7 @@ export const DashboardPage: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-[11px] text-[#64748B]">
-                  إعلانات Lead Gen • {metaStats.fb.leads} عميل محتمل • {metaStats.fb.deals} صفقة مرتبطة
+                  إعلانات <bdi dir="ltr">Lead Gen</bdi> • {metaStats.fb.leads} عميل محتمل • {metaStats.fb.deals} صفقة مرتبطة
                 </div>
                 <div className="text-[10px] text-[#7C3AED] font-bold">
                   نسبة التحويل: {metaStats.fb.convPct}%

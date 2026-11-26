@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, X } from 'lucide-react';
+import { CheckCircle2, ExternalLink, GitBranch, Lock, X } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import type { Lead, LeadChannel, LeadStatus } from '../types/crm';
 import {
@@ -13,10 +13,19 @@ import {
   type DockedFilterCriteria,
   type QuickFilterKey,
 } from '../utils/leadsLogic';
+import {
+  getActiveLeadBlueprintForOrg,
+  mapBlueprintStageToLeadPatch,
+  resolveCurrentBlueprintStageForLead,
+  validateLeadBlueprintTransition,
+  type BlueprintStageNode,
+  type BlueprintTransitionConfig,
+} from '../utils/leadsBlueprintEngine';
 import { BulkActionBar } from '../components/leads/BulkActionBar';
 import { ConvertLeadModal } from '../components/leads/ConvertLeadModal';
 import { CreateLeadModal } from '../components/leads/CreateLeadModal';
 import { DockedFilterPanel } from '../components/leads/DockedFilterPanel';
+import { LeadBlueprintTransitionModal } from '../components/leads/LeadBlueprintTransitionModal';
 import {
   LeadsHeader,
   type LeadsViewMode,
@@ -44,6 +53,8 @@ export const LeadsPage: React.FC = () => {
   const {
     leads,
     touchpoints,
+    blueprints,
+    currentOrgId,
     firebaseUser,
     isPreviewMode,
     currentUser,
@@ -57,6 +68,33 @@ export const LeadsPage: React.FC = () => {
     softDeleteLeads,
     addLeadTouchpoint,
   } = useCrm();
+
+  const [blueprintVersionTick, setBlueprintVersionTick] = useState(0);
+
+  useEffect(() => {
+    const handleBpUpdated = () => setBlueprintVersionTick((prev) => prev + 1);
+    window.addEventListener('riwaq-blueprints-updated', handleBpUpdated);
+    return () => window.removeEventListener('riwaq-blueprints-updated', handleBpUpdated);
+  }, []);
+
+  const activeLeadBlueprint = useMemo(
+    () => getActiveLeadBlueprintForOrg(currentOrgId, blueprints),
+    [blueprints, currentOrgId, blueprintVersionTick]
+  );
+
+  const activeBlueprintStages = useMemo<BlueprintStageNode[]>(() => {
+    if (!activeLeadBlueprint) return [];
+    const onCanvas = activeLeadBlueprint.stages.filter((s) => s.onCanvas);
+    return onCanvas.length > 0 ? onCanvas : activeLeadBlueprint.stages;
+  }, [activeLeadBlueprint]);
+
+  const [blueprintErrorBanner, setBlueprintErrorBanner] = useState<string | null>(null);
+  const [pendingTransitionGate, setPendingTransitionGate] = useState<{
+    lead: Lead;
+    transition: BlueprintTransitionConfig;
+    fromStage: BlueprintStageNode;
+    toStage: BlueprintStageNode;
+  } | null>(null);
 
   const [viewMode, setViewMode] = useState<LeadsViewMode>('table');
   const [quickFilter, setQuickFilter] = useState<QuickFilterKey>('all');
@@ -130,11 +168,12 @@ export const LeadsPage: React.FC = () => {
       duplicateLeadIds: duplicateResult.duplicateLeadIds,
     };
     return {
-      all: leads.length,
+      all: filterLeads(leads, { ...baseOpts, quickFilter: 'all' }).length,
       my_leads: filterLeads(leads, { ...baseOpts, quickFilter: 'my_leads' }).length,
       unanswered: filterLeads(leads, { ...baseOpts, quickFilter: 'unanswered' }).length,
       hot: filterLeads(leads, { ...baseOpts, quickFilter: 'hot' }).length,
       duplicates: filterLeads(leads, { ...baseOpts, quickFilter: 'duplicates' }).length,
+      converted: filterLeads(leads, { ...baseOpts, quickFilter: 'converted' }).length,
     };
   }, [currentUser.fullName, duplicateResult.duplicateLeadIds, leads]);
 
@@ -258,7 +297,61 @@ export const LeadsPage: React.FC = () => {
     }
   };
 
+  const handleRequestBlueprintStageChange = (lead: Lead, targetStage: BlueprintStageNode) => {
+    if (!canUpdateLead || !activeLeadBlueprint) return;
+    const currentStage = resolveCurrentBlueprintStageForLead(lead, activeLeadBlueprint);
+    if (!currentStage || currentStage.id === targetStage.id) return;
+
+    const validation = validateLeadBlueprintTransition({
+      lead,
+      blueprint: activeLeadBlueprint,
+      fromStage: currentStage,
+      toStage: targetStage,
+      currentUserRoleLabel: activeProfile?.name,
+    });
+
+    if (!validation.allowed || !validation.transition) {
+      setBlueprintErrorBanner(
+        validation.reason ||
+          `انتقال غير مصرح به للعميل (${lead.fullName}): لا يوجد مسار انتقال مباشر من "${currentStage.title}" إلى "${targetStage.title}" في البلوبرينت النشط.`
+      );
+      return;
+    }
+
+    setBlueprintErrorBanner(null);
+
+    if (validation.requiresDuringGate) {
+      setPendingTransitionGate({
+        lead,
+        transition: validation.transition,
+        fromStage: currentStage,
+        toStage: targetStage,
+      });
+      return;
+    }
+
+    const patch = mapBlueprintStageToLeadPatch(lead, targetStage);
+    void updateLeadFields(lead.id, patch);
+    setToastInfo({
+      message: `تم تنفيذ الانتقال "${validation.transition.name}" للعميل (${lead.fullName}) وتحديث المرحلة إلى "${targetStage.title}".`,
+    });
+  };
+
   const handleChangeStage = (leadId: string, status: LeadStatus) => {
+    const targetLead = leads.find((l) => l.id === leadId);
+    if (targetLead && activeLeadBlueprint && activeLeadBlueprint.active) {
+      // Map LeadStatus to the matching stage in activeLeadBlueprint and validate transition
+      const matchedStage =
+        activeBlueprintStages.find((s) => {
+          const patch = mapBlueprintStageToLeadPatch(targetLead, s);
+          return patch.status === status;
+        }) ?? activeBlueprintStages[0];
+
+      if (matchedStage) {
+        handleRequestBlueprintStageChange(targetLead, matchedStage);
+        return;
+      }
+    }
     void updateLeadFields(leadId, { status });
   };
 
@@ -312,7 +405,7 @@ export const LeadsPage: React.FC = () => {
 
       {/* Shared 2-Row Flush Header & 4-Way View Switcher */}
       <LeadsHeader
-        totalCount={leads.length}
+        totalCount={quickFilter === 'converted' ? quickCounts.converted : quickCounts.all}
         filteredCount={filteredLeads.length}
         metrics={metrics}
         quickFilter={quickFilter}
@@ -376,6 +469,60 @@ export const LeadsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Active Lead Blueprint Governance Strip & Blocked Transition Alert */}
+      {activeLeadBlueprint && activeLeadBlueprint.active && (
+        <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/75 px-4 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                <Lock className="h-3 w-3" />
+                <span>Blueprint نشط: {activeLeadBlueprint.name}</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-1 text-[11px] font-semibold text-[#1E40AF]">
+                {activeBlueprintStages.map((st, idx) => (
+                  <React.Fragment key={st.id}>
+                    <span className="rounded border border-[#BFDBFE] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0F172A]">
+                      {idx + 1}. {st.title}
+                    </span>
+                    {idx < activeBlueprintStages.length - 1 && (
+                      <span className="text-[#94A3B8]">‹</span>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
+
+            <Link
+              to="/settings/blueprints"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2563EB] hover:underline"
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              <span>تعديل المراحل والشروط ({activeLeadBlueprint.transitions.length} انتقالات)</span>
+              <ExternalLink className="h-3 w-3" />
+            </Link>
+          </div>
+
+          {blueprintErrorBanner && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-3 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2 text-[12px] font-bold text-[#BE123C]"
+            >
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4 shrink-0 text-[#E11D48]" />
+                <span>{blueprintErrorBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBlueprintErrorBanner(null)}
+                className="shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold hover:bg-[#FFE4E6]"
+              >
+                إغلاق
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Active View Body */}
       {viewMode === 'table' && (
         <LeadsTableView
@@ -385,6 +532,8 @@ export const LeadsPage: React.FC = () => {
           duplicateReasons={duplicateResult.reasonsByLeadId}
           canUpdateLead={canUpdateLead}
           canDeleteLead={canDeleteLead}
+          activeBlueprint={activeLeadBlueprint}
+          onRequestBlueprintStageChange={handleRequestBlueprintStageChange}
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
           onOpenSplitView={handleOpenSplitForLead}
@@ -576,6 +725,14 @@ export const LeadsPage: React.FC = () => {
           setToastInfo({ message: 'تمت إضافة العميل المحتمل الجديد بنجاح.' });
         }}
         onInspectExisting={(existingId) => handleOpenSplitForLead(existingId)}
+        onCsvImported={(res) => {
+          const added = res.addedCount ?? res.importedCount;
+          const updated = res.updatedCount ?? 0;
+          const skipped = res.skippedCount ?? res.skippedDuplicatesCount;
+          setToastInfo({
+            message: `اكتمل الاستيراد عبر معالج Zoho CRM: تم إضافة (${added}) سجل جديد، وتحديث (${updated}) سجل، وتخطي (${skipped}) سجل — مع توليد RWQ-xxxxx ونقاط التماس وعزل المؤسسة (${res.orgId}).`,
+          });
+        }}
       />
 
       {/* True Zoho Convert Lead Modal */}
@@ -585,11 +742,59 @@ export const LeadsPage: React.FC = () => {
         onConverted={({ lead, dealId }) => {
           setToastInfo({
             message: dealId
-              ? `تم تحويل العميل (${lead.unique_id}) إلى جهة اتصال وحساب وصفقة جديدة مع الحفاظ على نقاط التماس.`
-              : `تم تحويل العميل (${lead.unique_id}) إلى جهة اتصال مع الحفاظ على نقاط التماس.`,
+              ? `تم تحويل العميل (${lead.unique_id}) إلى جهة اتصال وحساب وصفقة جديدة ونقله إلى تبويب "المحولون (Converted)".`
+              : `تم تحويل العميل (${lead.unique_id}) إلى جهة اتصال ونقله إلى تبويب "المحولون (Converted)".`,
             route: dealId ? '/deals' : '/contacts',
             routeLabel: dealId ? 'الانتقال للصفقات' : 'عرض جهات الاتصال',
           });
+        }}
+      />
+
+      {/* Active Blueprint Governance Gate Modal (During Requirements) */}
+      <LeadBlueprintTransitionModal
+        open={Boolean(pendingTransitionGate)}
+        lead={pendingTransitionGate?.lead ?? null}
+        blueprint={activeLeadBlueprint}
+        transition={pendingTransitionGate?.transition ?? null}
+        fromStage={pendingTransitionGate?.fromStage ?? null}
+        toStage={pendingTransitionGate?.toStage ?? null}
+        onClose={() => setPendingTransitionGate(null)}
+        onConfirmTransition={({ fieldValues, notes, checklistCompleted }) => {
+          if (!pendingTransitionGate) return;
+          const basePatch = mapBlueprintStageToLeadPatch(
+            pendingTransitionGate.lead,
+            pendingTransitionGate.toStage
+          );
+          const mergedCustomValues = {
+            ...(pendingTransitionGate.lead.customValues ?? {}),
+            ...(basePatch.customValues ?? {}),
+            ...fieldValues,
+          };
+          void updateLeadFields(pendingTransitionGate.lead.id, {
+            ...basePatch,
+            customValues: mergedCustomValues,
+          });
+          const summaryParts = [
+            `تنفيذ انتقال: ${pendingTransitionGate.transition.name} (${pendingTransitionGate.fromStage.title} ← ${pendingTransitionGate.toStage.title})`,
+            notes ? `ملاحظة: ${notes}` : '',
+            checklistCompleted.length > 0 ? `بنود التحقق: ${checklistCompleted.join(' ، ')}` : '',
+          ].filter(Boolean);
+          void addLeadTouchpoint(pendingTransitionGate.lead.id, {
+            channel: 'موقع ويب',
+            eventType: `انتقال بلوبرينت: ${pendingTransitionGate.transition.name}`,
+            campaign: activeLeadBlueprint?.name || 'مسار البلوبرينت',
+            summary: summaryParts.join(' — '),
+          });
+          if (
+            pendingTransitionGate.toStage.category === 'won' &&
+            !pendingTransitionGate.lead.converted
+          ) {
+            setConvertTargetLead(pendingTransitionGate.lead);
+          }
+          setToastInfo({
+            message: `تم استيفاء شروط البلوبرينت وتنفيذ "${pendingTransitionGate.transition.name}" للعميل (${pendingTransitionGate.lead.fullName}) إلى مرحلة "${pendingTransitionGate.toStage.title}".`,
+          });
+          setPendingTransitionGate(null);
         }}
       />
     </div>

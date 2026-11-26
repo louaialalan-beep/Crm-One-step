@@ -249,14 +249,14 @@ export function buildModuleFilterFields(
   const touchpointFields: UnifiedFieldOptionMeta[] = [
     {
       key: 'tp_channel',
-      label: 'نقاط التماس: قناة الدخول (واتساب / إنستغرام / ماسنجر / موقع / مكالمة)',
+      label: 'نقاط الدخول: قناة الدخول (واتساب / إنستغرام / ماسنجر / موقع / مكالمة)',
       group: 'touchpoints',
       type: 'select',
       options: ENTRY_CHANNEL_OPTIONS,
     },
     {
       key: 'tp_count',
-      label: 'نقاط التماس: عدد نقاط التماس (Touchpoints Count)',
+      label: 'نقاط الدخول: عدد نقاط التماس',
       group: 'touchpoints',
       type: 'number',
     },
@@ -265,21 +265,21 @@ export function buildModuleFilterFields(
   const campaignFields: UnifiedFieldOptionMeta[] = [
     {
       key: 'campaign_name',
-      label: 'سجل الحملات: اسم الحملة الإعلانية (Campaign Name)',
+      label: 'سجل الحملات الإعلانية: اسم الحملة',
       group: 'campaigns',
       type: campaignOpts.length > 0 ? 'select' : 'text',
       options: campaignOpts.length > 0 ? campaignOpts : undefined,
     },
     {
       key: 'ad_id',
-      label: 'سجل الحملات: معرّف الإعلان (AD-ID)',
+      label: 'سجل الحملات الإعلانية: معرّف الإعلان (AD-ID)',
       group: 'campaigns',
       type: adIdOpts.length > 0 ? 'select' : 'text',
       options: adIdOpts.length > 0 ? adIdOpts : undefined,
     },
     {
       key: 'utm_source',
-      label: 'سجل الحملات: مصدر الحملة (utm_source / meta)',
+      label: 'سجل الحملات الإعلانية: المصدر (utm_source / meta)',
       group: 'campaigns',
       type: 'select',
       options: CAMPAIGN_SOURCE_OPTIONS,

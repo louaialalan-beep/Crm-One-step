@@ -346,6 +346,29 @@ export const LeadsHeader: React.FC<LeadsHeaderProps> = ({
             </span>
           </button>
 
+          {/* المحولون (Converted) */}
+          <button
+            type="button"
+            onClick={() => onChangeQuickFilter('converted')}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold transition-all whitespace-nowrap shrink-0 ${
+              quickFilter === 'converted'
+                ? 'bg-[#059669] text-[#ffffff] shadow-xs'
+                : 'bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5] border border-[#A7F3D0]'
+            }`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span>المحولون (Converted)</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                quickFilter === 'converted'
+                  ? 'bg-[#ffffff]/20 text-[#ffffff]'
+                  : 'bg-[#059669] text-[#ffffff]'
+              }`}
+            >
+              {quickCounts.converted}
+            </span>
+          </button>
+
           {/* + إضافة فلتر مخصص */}
           <button
             type="button"

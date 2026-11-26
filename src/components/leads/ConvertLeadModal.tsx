@@ -67,19 +67,16 @@ export const ConvertLeadModal: React.FC<ConvertLeadModalProps> = ({
     if (matchedAccount) {
       setAccountMode('existing');
       setExistingAccountId(matchedAccount.id);
-    } else if (leadCompany) {
+    } else {
       setAccountMode('new');
       setExistingAccountId(accounts[0]?.id ?? '');
-    } else {
-      setAccountMode('none');
-      setExistingAccountId(accounts[0]?.id ?? '');
     }
-    setAccountName(leadCompany || lead.fullName);
+    setAccountName(leadCompany || `منشأة ${lead.fullName}`);
     setAccountIndustry('التقنية والخدمات المؤسسية');
     setAccountTier('مؤسسات');
 
     setCreateDeal(true);
-    setDealTitle(`صفقة ${lead.fullName}`);
+    setDealTitle(leadCompany ? `صفقة ${leadCompany}` : `صفقة ${lead.fullName}`);
     setDealAmount(lead.estimatedValue || 100000);
     setDealStage('تحديد الاحتياج');
     setDealCloseDate('2026-12-20');

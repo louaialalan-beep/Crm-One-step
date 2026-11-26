@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useCrm } from '../../context/CrmContext';
 import type {
   AggregateFunction,
   BucketColumn,
@@ -100,12 +101,23 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'unique_id', label: 'معرف العميل (RWQ-ID)', type: 'text' },
       { name: 'name', label: 'اسم العميل المحتمل', type: 'text' },
       { name: 'company', label: 'الشركة / الجهة', type: 'text' },
+      { name: 'jobTitle', label: 'المسمى الوظيفي', type: 'text' },
       { name: 'phone', label: 'رقم الجوال', type: 'text' },
       { name: 'email', label: 'البريد الإلكتروني', type: 'text' },
+      { name: 'city', label: 'المدينة', type: 'text' },
+      { name: 'channel', label: 'القناة', type: 'text' },
       { name: 'source', label: 'المصدر الإعلاني', type: 'text' },
+      { name: 'campaignName', label: 'الحملة الإعلانية', type: 'text' },
+      { name: 'adId', label: 'معرف الإعلان (Ad-ID)', type: 'text' },
       { name: 'status', label: 'حالة التأهيل', type: 'text' },
+      { name: 'aiScore', label: 'درجة التأهيل (AI Score)', type: 'number' },
+      { name: 'leadScore', label: 'نقاط التأهيل', type: 'number' },
       { name: 'valueSAR', label: 'القيمة المتوقعة (ر.س)', type: 'currency' },
+      { name: 'approvedBudget', label: 'الميزانية المعتمدة (ر.س)', type: 'currency' },
       { name: 'daysWithoutFollowUp', label: 'أيام بدون متابعة', type: 'number' },
+      { name: 'tags', label: 'الوسوم', type: 'text' },
+      { name: 'notes', label: 'الملاحظات', type: 'text' },
+      { name: 'followUpAt', label: 'تاريخ المتابعة القادمة', type: 'date' },
       { name: 'ownerName', label: 'مسؤول المبيعات', type: 'text' },
       { name: 'createdAt', label: 'تاريخ الإنشاء', type: 'date' },
     ],
@@ -148,6 +160,12 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'phone', label: 'رقم الجوال', type: 'text' },
       { name: 'email', label: 'البريد الإلكتروني', type: 'text' },
       { name: 'city', label: 'المدينة', type: 'text' },
+      { name: 'channel', label: 'القناة', type: 'text' },
+      { name: 'primarySource', label: 'المصدر الأساسي', type: 'text' },
+      { name: 'totalOrdersCount', label: 'عدد الطلبات المتكررة', type: 'number' },
+      { name: 'lifetimeValueSAR', label: 'القيمة العمرية LTV (ر.س)', type: 'currency' },
+      { name: 'tags', label: 'الوسوم', type: 'text' },
+      { name: 'notes', label: 'الملاحظات', type: 'text' },
       { name: 'ownerName', label: 'المسؤول', type: 'text' },
       { name: 'createdAt', label: 'تاريخ الإضافة', type: 'date' },
     ],
@@ -180,8 +198,14 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'name', label: 'اسم الشركة / الحساب', type: 'text' },
       { name: 'industry', label: 'القطاع الاقتصادي', type: 'text' },
       { name: 'city', label: 'المدينة / المقر', type: 'text' },
+      { name: 'tier', label: 'تصنيف الحساب', type: 'text' },
       { name: 'annualRevenue', label: 'الإيرادات السنوية (ر.س)', type: 'currency' },
       { name: 'employeesCount', label: 'عدد الموظفين', type: 'number' },
+      { name: 'openDealsCount', label: 'عدد الصفقات النشطة', type: 'number' },
+      { name: 'phone', label: 'رقم الهاتف', type: 'text' },
+      { name: 'website', label: 'الموقع الإلكتروني', type: 'text' },
+      { name: 'vatNumber', label: 'الرقم الضريبي', type: 'text' },
+      { name: 'notes', label: 'الملاحظات', type: 'text' },
       { name: 'ownerName', label: 'مدير الحساب', type: 'text' },
       { name: 'createdAt', label: 'تاريخ التسجيل', type: 'date' },
     ],
@@ -220,12 +244,20 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'leadUniqueId', label: 'معرف العميل (RWQ-ID)', type: 'text' },
       { name: 'title', label: 'عنوان الصفقة', type: 'text' },
       { name: 'accountName', label: 'الشركة / الحساب', type: 'text' },
+      { name: 'city', label: 'المدينة', type: 'text' },
+      { name: 'channel', label: 'القناة', type: 'text' },
       { name: 'stage', label: 'مرحلة الصفقة', type: 'text' },
       { name: 'amount', label: 'قيمة الصفقة (ر.س)', type: 'currency' },
+      { name: 'expectedRevenueSAR', label: 'الإيراد المرجح المتوقع (ر.س)', type: 'currency' },
       { name: 'probability', label: 'احتمالية الإغلاق (%)', type: 'number' },
+      { name: 'aiScore', label: 'درجة التأهيل', type: 'number' },
       { name: 'closeDate', label: 'تاريخ الإغلاق المتوقع', type: 'date' },
+      { name: 'nextStep', label: 'الخطوة القادمة', type: 'text' },
+      { name: 'tags', label: 'الوسوم', type: 'text' },
+      { name: 'notes', label: 'الملاحظات', type: 'text' },
       { name: 'lossReason', label: 'سبب الخسارة (إن وجد)', type: 'text' },
       { name: 'ownerName', label: 'مسؤول الصفقة', type: 'text' },
+      { name: 'createdAt', label: 'تاريخ الإنشاء', type: 'date' },
     ],
   },
   touchpoints: {
@@ -249,10 +281,12 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
     fields: [
       { name: 'leadUniqueId', label: 'معرف العميل (RWQ-ID)', type: 'text' },
       { name: 'campaignName', label: 'اسم الحملة الإعلانية', type: 'text' },
+      { name: 'channel', label: 'القناة', type: 'text' },
       { name: 'source', label: 'المصدر (Meta / Google / WA)', type: 'text' },
       { name: 'medium', label: 'الوسيط الإعلاني', type: 'text' },
       { name: 'adId', label: 'معرف الإعلان (Ad ID)', type: 'text' },
       { name: 'fbclid', label: 'معرف نقرة ميتا (fbclid)', type: 'text' },
+      { name: 'summary', label: 'ملخص التفاعل / الملاحظات', type: 'text' },
       { name: 'isReengaged', label: 'إعادة استهداف', type: 'boolean' },
       { name: 'timestamp', label: 'تاريخ التفاعل', type: 'date' },
     ],
@@ -301,12 +335,14 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
     fields: [
       { name: 'quoteNumber', label: 'رقم عرض السعر', type: 'text' },
       { name: 'leadUniqueId', label: 'معرف العميل (RWQ)', type: 'text' },
+      { name: 'subject', label: 'موضوع العرض', type: 'text' },
       { name: 'accountName', label: 'الشركة / العميل', type: 'text' },
       { name: 'status', label: 'حالة العرض', type: 'text' },
       { name: 'subtotalSAR', label: 'المبلغ قبل الخصم (ر.س)', type: 'currency' },
       { name: 'discountSAR', label: 'قيمة الخصم (ر.س)', type: 'currency' },
       { name: 'totalSAR', label: 'الصافي النهائي (ر.س)', type: 'currency' },
       { name: 'validUntil', label: 'تاريخ انتهاء الصلاحية', type: 'date' },
+      { name: 'notes', label: 'الملاحظات', type: 'text' },
       { name: 'ownerName', label: 'المسؤول', type: 'text' },
     ],
   },
@@ -329,6 +365,7 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'status', label: 'حالة التنفيذ', type: 'text' },
       { name: 'totalSAR', label: 'قيمة أمر البيع (ر.س)', type: 'currency' },
       { name: 'orderDate', label: 'تاريخ الأمر', type: 'date' },
+      { name: 'deliveryDate', label: 'تاريخ التوريد', type: 'date' },
       { name: 'ownerName', label: 'المسؤول', type: 'text' },
     ],
   },
@@ -352,7 +389,9 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'amountSAR', label: 'المبلغ الأساسي (ر.س)', type: 'currency' },
       { name: 'vatSAR', label: 'ضريبة القيمة المضافة 15% (ر.س)', type: 'currency' },
       { name: 'totalWithVatSAR', label: 'الإجمالي شامل الضريبة (ر.س)', type: 'currency' },
+      { name: 'paidAmountSAR', label: 'المبلغ المحصل (ر.س)', type: 'currency' },
       { name: 'daysOverdue', label: 'أيام التأخر عن السداد', type: 'number' },
+      { name: 'issueDate', label: 'تاريخ الإصدار', type: 'date' },
       { name: 'dueDate', label: 'تاريخ الاستحقاق', type: 'date' },
       { name: 'ownerName', label: 'مسؤول التحصيل', type: 'text' },
     ],
@@ -376,6 +415,7 @@ export const MODULE_METADATA_CATALOG: Record<ModuleName, ModuleMetadataConfig> =
       { name: 'priority', label: 'الأولوية', type: 'text' },
       { name: 'status', label: 'حالة الإنجاز', type: 'text' },
       { name: 'dueDate', label: 'تاريخ الاستحقاق', type: 'date' },
+      { name: 'notes', label: 'الملاحظات', type: 'text' },
       { name: 'assignedToName', label: 'الموظف المكلف', type: 'text' },
     ],
   },
@@ -556,6 +596,7 @@ export const ReportWizard: React.FC<ReportWizardProps> = ({
   security,
   onSaveReport,
 }) => {
+  const { customFields, currentOrgId } = useCrm();
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
 
   // Step 1 State: Primary & Related Modules
@@ -705,20 +746,53 @@ export const ReportWizard: React.FC<ReportWizardProps> = ({
     }
   }, [defaultFolderId, initialReport, isCloneMode, isOpen]);
 
-  // Compute all available fields across Primary + Related Modules, filtered by FLS security
+  // Compute all available fields across Primary + Related Modules + Organization Custom Fields, filtered by FLS security
   const { availableFields, strippedFlsFieldNames } = useMemo(() => {
+    const mapCustomFieldType = (
+      t: string
+    ): 'text' | 'number' | 'currency' | 'date' | 'boolean' => {
+      if (t === 'currency') return 'currency';
+      if (t === 'number') return 'number';
+      if (t === 'date') return 'date';
+      if (t === 'boolean') return 'boolean';
+      return 'text';
+    };
+
     const primaryMeta = MODULE_METADATA_CATALOG[primaryModule];
     const hiddenPrimary = new Set(
       security?.hiddenFieldsByModule?.[primaryModule] ?? []
     );
     const flsHiddenList: string[] = [];
     const fields: Array<ModuleFieldMeta & { modulePrefix?: ModuleName }> = [];
+    const seenNames = new Set<string>();
 
     for (const f of primaryMeta.fields) {
       if (hiddenPrimary.has(f.name)) {
         flsHiddenList.push(`${primaryMeta.label}: ${f.label}`);
       } else {
         fields.push(f);
+        seenNames.add(f.name);
+      }
+    }
+
+    // Append dynamic custom fields for primary module isolated by org_id
+    const orgPrimaryCustomFields = (customFields || []).filter(
+      (cf) =>
+        cf.module === primaryModule &&
+        (!cf.org_id || !currentOrgId || cf.org_id === currentOrgId)
+    );
+    for (const cf of orgPrimaryCustomFields) {
+      const cfName = cf.fieldKey;
+      if (seenNames.has(cfName)) continue;
+      if (hiddenPrimary.has(cfName)) {
+        flsHiddenList.push(`${primaryMeta.label}: ${cf.label}`);
+      } else {
+        fields.push({
+          name: cfName,
+          label: `${cf.label} (حقل مخصص)`,
+          type: mapCustomFieldType(cf.fieldType),
+        });
+        seenNames.add(cfName);
       }
     }
 
@@ -740,10 +814,28 @@ export const ReportWizard: React.FC<ReportWizardProps> = ({
           });
         }
       }
+
+      const orgRelCustomFields = (customFields || []).filter(
+        (cf) =>
+          cf.module === rel.module &&
+          (!cf.org_id || !currentOrgId || cf.org_id === currentOrgId)
+      );
+      for (const rcf of orgRelCustomFields) {
+        if (hiddenRel.has(rcf.fieldKey)) {
+          flsHiddenList.push(`${relMeta.label}: ${rcf.label}`);
+        } else {
+          fields.push({
+            name: `${rel.module}.${rcf.fieldKey}`,
+            label: `[${relMeta.label.split(' ')[0]}] ${rcf.label} (حقل مخصص)`,
+            type: mapCustomFieldType(rcf.fieldType),
+            modulePrefix: rel.module,
+          });
+        }
+      }
     }
 
     return { availableFields: fields, strippedFlsFieldNames: flsHiddenList };
-  }, [primaryModule, relatedModules, security]);
+  }, [customFields, currentOrgId, primaryModule, relatedModules, security]);
 
   const numericFields = useMemo(
     () =>
@@ -963,6 +1055,7 @@ export const ReportWizard: React.FC<ReportWizardProps> = ({
       isStandard: false,
       createdBy: 'طارق العتيبي',
       lastRunAt: new Date().toISOString(),
+      org_id: currentOrgId,
     };
 
     onSaveReport(finalReport, runImmediately);
@@ -2085,90 +2178,105 @@ export const ReportWizard: React.FC<ReportWizardProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {criteria.map((crit, idx) => (
-                      <div
-                        key={crit.index}
-                        className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:grid-cols-12 items-center"
-                      >
-                        <div className="sm:col-span-1 flex items-center justify-center">
-                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2563EB] font-mono text-[12px] font-extrabold text-[#FFFFFF] tabular-nums">
-                            {crit.index}
-                          </span>
-                        </div>
+                    {criteria.map((crit, idx) => {
+                      const selectedFieldMeta = availableFields.find(
+                        (af) => af.name === crit.field
+                      );
+                      const isDateCriterionField =
+                        selectedFieldMeta?.type === 'date' ||
+                        /date|createdat|followupat|validuntil|sentat|calledat|changedat|orderedat|timestamp|occurredat/i.test(
+                          crit.field
+                        );
 
-                        <div className="sm:col-span-4">
-                          <select
-                            value={crit.field}
-                            onChange={(e) => {
-                              const nextField = e.target.value;
-                              setCriteria((prev) =>
-                                prev.map((c, i) =>
-                                  i === idx ? { ...c, field: nextField } : c
-                                )
-                              );
-                            }}
-                            className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] font-semibold text-[#0F172A]"
-                          >
-                            {availableFields.map((af) => (
-                              <option key={af.name} value={af.name}>
-                                {af.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                      return (
+                        <div
+                          key={crit.index}
+                          className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:grid-cols-12 items-center"
+                        >
+                          <div className="sm:col-span-1 flex items-center justify-center">
+                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2563EB] font-mono text-[12px] font-extrabold text-[#FFFFFF] tabular-nums">
+                              {crit.index}
+                            </span>
+                          </div>
 
-                        <div className="sm:col-span-3">
-                          <select
-                            value={crit.operator}
-                            onChange={(e) => {
-                              const nextOp = e.target.value as FilterOperator;
-                              setCriteria((prev) =>
-                                prev.map((c, i) =>
-                                  i === idx ? { ...c, operator: nextOp } : c
-                                )
-                              );
-                            }}
-                            className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] text-[#0F172A]"
-                          >
-                            {FILTER_OPERATORS.map((op) => (
-                              <option key={op.value} value={op.value}>
-                                {op.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                          <div className="sm:col-span-4">
+                            <select
+                              value={crit.field}
+                              onChange={(e) => {
+                                const nextField = e.target.value;
+                                setCriteria((prev) =>
+                                  prev.map((c, i) =>
+                                    i === idx ? { ...c, field: nextField } : c
+                                  )
+                                );
+                              }}
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] font-semibold text-[#0F172A]"
+                            >
+                              {availableFields.map((af) => (
+                                <option key={af.name} value={af.name}>
+                                  {af.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
-                        <div className="sm:col-span-3">
-                          {crit.operator !== 'is_empty' &&
-                            crit.operator !== 'is_not_empty' && (
-                              <input
-                                type="text"
-                                value={crit.value ?? ''}
-                                onChange={(e) => {
-                                  const nextVal = e.target.value;
-                                  setCriteria((prev) =>
-                                    prev.map((c, i) =>
-                                      i === idx ? { ...c, value: nextVal } : c
-                                    )
-                                  );
-                                }}
-                                placeholder="القيمة المطلوبة..."
-                                className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] text-[#0F172A]"
-                              />
-                            )}
-                        </div>
+                          <div className="sm:col-span-3">
+                            <select
+                              value={crit.operator}
+                              onChange={(e) => {
+                                const nextOp = e.target.value as FilterOperator;
+                                setCriteria((prev) =>
+                                  prev.map((c, i) =>
+                                    i === idx ? { ...c, operator: nextOp } : c
+                                  )
+                                );
+                              }}
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] text-[#0F172A]"
+                            >
+                              {FILTER_OPERATORS.map((op) => (
+                                <option key={op.value} value={op.value}>
+                                  {op.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
-                        <div className="sm:col-span-1 flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCriterionRow(idx)}
-                            className="rounded-lg p-1.5 text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="sm:col-span-3">
+                            {crit.operator !== 'is_empty' &&
+                              crit.operator !== 'is_not_empty' && (
+                                <input
+                                  type={isDateCriterionField ? 'date' : 'text'}
+                                  value={crit.value ?? ''}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    setCriteria((prev) =>
+                                      prev.map((c, i) =>
+                                        i === idx ? { ...c, value: nextVal } : c
+                                      )
+                                    );
+                                  }}
+                                  placeholder={
+                                    isDateCriterionField
+                                      ? 'اختر التاريخ...'
+                                      : 'القيمة المطلوبة...'
+                                  }
+                                  className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] text-[#0F172A]"
+                                />
+                              )}
+                          </div>
+
+                          <div className="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCriterionRow(idx)}
+                              className="rounded-lg p-1.5 text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     {/* Criteria Pattern Input */}
                     <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-2">
@@ -2285,15 +2393,17 @@ export const ReportWizard: React.FC<ReportWizardProps> = ({
                           onChange={(e) => setChartYAxis(e.target.value)}
                           className="w-full rounded-xl border border-[#CBD5E1] bg-[#FFFFFF] px-3 py-2 text-[12px] text-[#0F172A]"
                         >
-                          <option value="count">عدد السجلات (Record Count)</option>
-                          {aggregations.map((agg) => (
-                            <option
-                              key={`${agg.fn}_${agg.field}`}
-                              value={`${agg.fn}_${agg.field}`}
-                            >
-                              {agg.label}
-                            </option>
-                          ))}
+                          <option value="count">عدد السجلات</option>
+                          {aggregations
+                            .filter((agg) => agg.fn !== 'count')
+                            .map((agg) => (
+                              <option
+                                key={`${agg.fn}_${agg.field}`}
+                                value={`${agg.fn}_${agg.field}`}
+                              >
+                                {agg.label}
+                              </option>
+                            ))}
                         </select>
                       </div>
                     </div>

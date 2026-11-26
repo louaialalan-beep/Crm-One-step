@@ -13,6 +13,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  Lock,
   MessageCircle,
   MessageSquare,
   Minus,
@@ -25,6 +26,11 @@ import {
 } from 'lucide-react';
 import type { Lead, LeadChannel, LeadStatus } from '../../types/crm';
 import { LEAD_STAGES } from '../../utils/leadsLogic';
+import {
+  resolveCurrentBlueprintStageForLead,
+  type BlueprintDefinition,
+  type BlueprintStageNode,
+} from '../../utils/leadsBlueprintEngine';
 import type { LeadTableColumnKey } from './LeadsHeader';
 
 interface LeadsTableViewProps {
@@ -34,6 +40,8 @@ interface LeadsTableViewProps {
   duplicateReasons: Map<string, string>;
   canUpdateLead: boolean;
   canDeleteLead: boolean;
+  activeBlueprint?: BlueprintDefinition | null;
+  onRequestBlueprintStageChange?: (lead: Lead, targetStage: BlueprintStageNode) => void;
   onToggleSelect: (id: string) => void;
   onToggleSelectAll: () => void;
   onOpenSplitView: (leadId: string) => void;
@@ -276,6 +284,8 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
   duplicateReasons,
   canUpdateLead,
   canDeleteLead,
+  activeBlueprint,
+  onRequestBlueprintStageChange,
   onToggleSelect,
   onToggleSelectAll,
   onOpenSplitView,
@@ -286,7 +296,22 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
   onInspectDuplicate,
 }) => {
   const [stageMenuLeadId, setStageMenuLeadId] = useState<string | null>(null);
+  const blueprintStages = useMemo<BlueprintStageNode[]>(() => {
+    if (!activeBlueprint || !activeBlueprint.active) return [];
+    const onCanvas = activeBlueprint.stages.filter((s) => s.onCanvas);
+    return onCanvas.length > 0 ? onCanvas : activeBlueprint.stages;
+  }, [activeBlueprint]);
+  const [stageMenuPos, setStageMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+  } | null>(null);
   const [actionsMenuLeadId, setActionsMenuLeadId] = useState<string | null>(null);
+  const [actionsMenuPos, setActionsMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+  } | null>(null);
   const [columnsPopoverOpen, setColumnsPopoverOpen] = useState(false);
   const [copiedLeadId, setCopiedLeadId] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState<number>(25);
@@ -305,6 +330,19 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
 
   const containerRef = useRef<HTMLElement>(null);
 
+  const computeFixedMenuPos = (triggerEl: HTMLElement, menuWidth = 192, menuHeight = 200) => {
+    const rect = triggerEl.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const flipUp = spaceBelow < menuHeight && rect.top > menuHeight;
+    const clampedLeft = Math.max(
+      12,
+      Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth)
+    );
+    return flipUp
+      ? { bottom: window.innerHeight - rect.top + 6, left: clampedLeft }
+      : { top: rect.bottom + 6, left: clampedLeft };
+  };
+
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -313,8 +351,18 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
         setColumnsPopoverOpen(false);
       }
     };
+    const handleScrollOrResize = () => {
+      setStageMenuLeadId(null);
+      setActionsMenuLeadId(null);
+    };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
   }, []);
 
   const totalPages = Math.max(1, Math.ceil(leads.length / pageSize));
@@ -467,19 +515,48 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
               )}
 
               <div className="flex items-center justify-between gap-2 pt-1">
-                <select
-                  disabled={!canUpdateLead}
-                  value={lead.status}
-                  onChange={(e) => onChangeStage(lead.id, e.target.value as LeadStatus)}
-                  aria-label={`تغيير مرحلة ${lead.fullName}`}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${stageStyle.pill}`}
-                >
-                  {LEAD_STAGES.map((st) => (
-                    <option key={st} value={st} className="bg-white text-[#131b2e]">
-                      {st}
-                    </option>
-                  ))}
-                </select>
+                {activeBlueprint && activeBlueprint.active && blueprintStages.length > 0 ? (
+                  (() => {
+                    const currentBpStage = resolveCurrentBlueprintStageForLead(
+                      lead,
+                      activeBlueprint
+                    );
+                    return (
+                      <select
+                        disabled={!canUpdateLead}
+                        value={currentBpStage?.id ?? ''}
+                        onChange={(e) => {
+                          const target = blueprintStages.find((s) => s.id === e.target.value);
+                          if (target && onRequestBlueprintStageChange) {
+                            onRequestBlueprintStageChange(lead, target);
+                          }
+                        }}
+                        aria-label={`تغيير مرحلة ${lead.fullName}`}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${stageStyle.pill}`}
+                      >
+                        {blueprintStages.map((st) => (
+                          <option key={st.id} value={st.id} className="bg-white text-[#131b2e]">
+                            {st.title}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()
+                ) : (
+                  <select
+                    disabled={!canUpdateLead}
+                    value={lead.status}
+                    onChange={(e) => onChangeStage(lead.id, e.target.value as LeadStatus)}
+                    aria-label={`تغيير مرحلة ${lead.fullName}`}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer ${stageStyle.pill}`}
+                  >
+                    {LEAD_STAGES.map((st) => (
+                      <option key={st} value={st} className="bg-white text-[#131b2e]">
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <div className="flex items-center gap-1.5">
                   {renderQuickChatButton(lead, onQuickChat)}
@@ -810,58 +887,177 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
                   {/* مرحلة التأهيل */}
                   {isColVisible('stage') && (
                     <td className="py-2.5 px-1.5 whitespace-nowrap relative">
-                      <div className="relative inline-block">
-                        <button
-                          type="button"
-                          disabled={!canUpdateLead}
-                          onClick={() => {
-                            setActionsMenuLeadId(null);
-                            setStageMenuLeadId((prev) => (prev === lead.id ? null : lead.id));
-                          }}
-                          title="تعديل المرحلة بنقرة واحدة"
-                          aria-label={`تغيير مرحلة ${lead.fullName}`}
-                          aria-expanded={stageMenuLeadId === lead.id}
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 hover:opacity-90 transition-all cursor-pointer disabled:opacity-60 ${stageStyle.pill}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${stageStyle.dot}`} />
-                          <span>{lead.status}</span>
-                          {canUpdateLead && <ChevronDown className="h-2.5 w-2.5 opacity-80" />}
-                        </button>
+                      {(() => {
+                        const isBpActive = Boolean(
+                          activeBlueprint && activeBlueprint.active && blueprintStages.length > 0
+                        );
+                        const currentBpStage =
+                          isBpActive && activeBlueprint
+                            ? resolveCurrentBlueprintStageForLead(lead, activeBlueprint)
+                            : null;
+                        const displayStageLabel = isBpActive
+                          ? currentBpStage?.title ?? lead.status
+                          : lead.status;
 
-                        {stageMenuLeadId === lead.id && (
-                          <div className="absolute right-0 top-full mt-1.5 w-48 bg-[#ffffff] rounded-xl shadow-2xl border border-[#c3c6d7]/40 p-1.5 z-40 text-right">
-                            <div className="px-2 py-1 text-[11px] font-bold text-[#737686] border-b border-[#f2f3ff] mb-1 flex items-center justify-between">
-                              <span>تحديث مرحلة التأهيل</span>
-                              <Zap className="h-3.5 w-3.5 text-[#006242]" />
-                            </div>
-                            {LEAD_STAGES.map((stage) => {
-                              const optStyle = getStageDropdownOptionStyle(stage);
-                              const active = lead.status === stage;
-                              return (
-                                <button
-                                  key={stage}
-                                  type="button"
-                                  onClick={() => {
-                                    setStageMenuLeadId(null);
-                                    onChangeStage(lead.id, stage);
-                                  }}
-                                  className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-right text-[11px] transition-colors ${
-                                    active
-                                      ? 'bg-[#dbe1ff]/35 text-[#004ac6] font-semibold'
-                                      : 'hover:bg-[#eaedff] ' + optStyle.labelClass
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-1.5">
-                                    <span className={`w-2 h-2 rounded-full ${optStyle.dot}`} />
-                                    <span>{stage}</span>
-                                  </div>
-                                  {active && <Check className="h-3.5 w-3.5 text-[#004ac6]" />}
-                                </button>
-                              );
-                            })}
+                        return (
+                          <div className="relative inline-block">
+                            <button
+                              type="button"
+                              disabled={!canUpdateLead}
+                              onClick={(e) => {
+                                setActionsMenuLeadId(null);
+                                if (stageMenuLeadId === lead.id) {
+                                  setStageMenuLeadId(null);
+                                  setStageMenuPos(null);
+                                } else {
+                                  setStageMenuPos(
+                                    computeFixedMenuPos(
+                                      e.currentTarget,
+                                      isBpActive ? 256 : 196,
+                                      isBpActive ? 280 : 195
+                                    )
+                                  );
+                                  setStageMenuLeadId(lead.id);
+                                }
+                              }}
+                              title={
+                                isBpActive
+                                  ? `مقفل بـ Blueprint نشط: ${activeBlueprint?.name}`
+                                  : 'تعديل المرحلة بنقرة واحدة'
+                              }
+                              aria-label={`تغيير مرحلة ${lead.fullName}`}
+                              aria-expanded={stageMenuLeadId === lead.id}
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 hover:opacity-90 transition-all cursor-pointer disabled:opacity-60 ${stageStyle.pill}`}
+                            >
+                              {isBpActive ? (
+                                <Lock className="h-2.5 w-2.5 shrink-0 opacity-85" />
+                              ) : (
+                                <span className={`w-1.5 h-1.5 rounded-full ${stageStyle.dot}`} />
+                              )}
+                              <span>{displayStageLabel}</span>
+                              {canUpdateLead && <ChevronDown className="h-2.5 w-2.5 opacity-80" />}
+                            </button>
+
+                            {stageMenuLeadId === lead.id && stageMenuPos && (
+                              <div
+                                style={{
+                                  position: 'fixed',
+                                  left: `${stageMenuPos.left}px`,
+                                  ...(stageMenuPos.top !== undefined
+                                    ? { top: `${stageMenuPos.top}px` }
+                                    : { bottom: `${stageMenuPos.bottom}px` }),
+                                }}
+                                className={`${
+                                  isBpActive ? 'w-64' : 'w-48'
+                                } bg-[#ffffff] rounded-xl shadow-2xl border border-[#c3c6d7]/60 p-1.5 z-[120] text-right`}
+                              >
+                                <div className="px-2 py-1.5 text-[11px] font-bold text-[#737686] border-b border-[#f2f3ff] mb-1 flex items-center justify-between gap-1">
+                                  <span className="truncate">
+                                    {isBpActive
+                                      ? `مراحل Blueprint: ${activeBlueprint?.name}`
+                                      : 'تحديث مرحلة التأهيل'}
+                                  </span>
+                                  {isBpActive ? (
+                                    <Lock className="h-3.5 w-3.5 text-[#2563EB] shrink-0" />
+                                  ) : (
+                                    <Zap className="h-3.5 w-3.5 text-[#006242] shrink-0" />
+                                  )}
+                                </div>
+
+                                {isBpActive && activeBlueprint
+                                  ? blueprintStages.map((bpStage) => {
+                                      const isCurrent = bpStage.id === currentBpStage?.id;
+                                      const outgoingTr = activeBlueprint.transitions.find(
+                                        (t) =>
+                                          t.enabled &&
+                                          t.fromStageId === currentBpStage?.id &&
+                                          t.toStageId === bpStage.id
+                                      );
+                                      const isAuthorizedNext = Boolean(outgoingTr);
+
+                                      return (
+                                        <button
+                                          key={bpStage.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setStageMenuLeadId(null);
+                                            setStageMenuPos(null);
+                                            if (onRequestBlueprintStageChange) {
+                                              onRequestBlueprintStageChange(lead, bpStage);
+                                            }
+                                          }}
+                                          className={`w-full flex flex-col gap-0.5 px-2.5 py-1.5 rounded-lg text-right text-[11px] transition-colors cursor-pointer ${
+                                            isCurrent
+                                              ? 'bg-[#dbe1ff]/40 text-[#004ac6] font-bold'
+                                              : isAuthorizedNext
+                                              ? 'hover:bg-[#EFF6FF] text-[#0F172A] font-semibold'
+                                              : 'hover:bg-[#FFF1F2] text-[#64748B] opacity-80'
+                                          }`}
+                                        >
+                                          <div className="flex items-center justify-between w-full gap-1.5">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              {isCurrent ? (
+                                                <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />
+                                              ) : isAuthorizedNext ? (
+                                                <Zap className="h-3 w-3 text-[#059669] shrink-0" />
+                                              ) : (
+                                                <Lock className="h-3 w-3 text-[#E11D48] shrink-0" />
+                                              )}
+                                              <span className="truncate">{bpStage.title}</span>
+                                            </div>
+                                            {isCurrent ? (
+                                              <Check className="h-3.5 w-3.5 text-[#004ac6] shrink-0" />
+                                            ) : isAuthorizedNext ? (
+                                              <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[9px] font-bold text-[#059669] shrink-0">
+                                                مصرح
+                                              </span>
+                                            ) : (
+                                              <span className="rounded bg-[#FFF1F2] px-1.5 py-0.5 text-[9px] font-bold text-[#E11D48] shrink-0">
+                                                غير مصرح
+                                              </span>
+                                            )}
+                                          </div>
+                                          {outgoingTr && (
+                                            <span className="text-[9px] text-[#2563EB] pr-4 truncate">
+                                              عبر: {outgoingTr.name} ({outgoingTr.slaDurationLabel})
+                                            </span>
+                                          )}
+                                        </button>
+                                      );
+                                    })
+                                  : LEAD_STAGES.map((stage) => {
+                                      const optStyle = getStageDropdownOptionStyle(stage);
+                                      const active = lead.status === stage;
+                                      return (
+                                        <button
+                                          key={stage}
+                                          type="button"
+                                          onClick={() => {
+                                            setStageMenuLeadId(null);
+                                            setStageMenuPos(null);
+                                            onChangeStage(lead.id, stage);
+                                          }}
+                                          className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-right text-[11px] transition-colors ${
+                                            active
+                                              ? 'bg-[#dbe1ff]/35 text-[#004ac6] font-semibold'
+                                              : 'hover:bg-[#eaedff] ' + optStyle.labelClass
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-1.5">
+                                            <span
+                                              className={`w-2 h-2 rounded-full ${optStyle.dot}`}
+                                            />
+                                            <span>{stage}</span>
+                                          </div>
+                                          {active && <Check className="h-3.5 w-3.5 text-[#004ac6]" />}
+                                        </button>
+                                      );
+                                    })}
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
+                        );
+                      })()}
                     </td>
                   )}
 
@@ -923,11 +1119,15 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
                       <div className="relative">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
                             setStageMenuLeadId(null);
-                            setActionsMenuLeadId((prev) =>
-                              prev === lead.id ? null : lead.id
-                            );
+                            if (actionsMenuLeadId === lead.id) {
+                              setActionsMenuLeadId(null);
+                              setActionsMenuPos(null);
+                            } else {
+                              setActionsMenuPos(computeFixedMenuPos(e.currentTarget, 196, 175));
+                              setActionsMenuLeadId(lead.id);
+                            }
                           }}
                           title="المزيد من الإجراءات"
                           aria-label={`خيارات إضافية لـ ${lead.fullName}`}
@@ -937,8 +1137,17 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
                           <MoreVertical className="h-3.5 w-3.5" />
                         </button>
 
-                        {actionsMenuLeadId === lead.id && (
-                          <div className="absolute left-0 top-full mt-1 w-48 rounded-xl bg-[#ffffff] border border-[#c3c6d7]/50 shadow-2xl p-1.5 z-40 text-right">
+                        {actionsMenuLeadId === lead.id && actionsMenuPos && (
+                          <div
+                            style={{
+                              position: 'fixed',
+                              left: `${actionsMenuPos.left}px`,
+                              ...(actionsMenuPos.top !== undefined
+                                ? { top: `${actionsMenuPos.top}px` }
+                                : { bottom: `${actionsMenuPos.bottom}px` }),
+                            }}
+                            className="w-48 rounded-xl bg-[#ffffff] border border-[#c3c6d7]/60 shadow-2xl p-1.5 z-[120] text-right"
+                          >
                             <Link
                               to={`/leads/${lead.id}`}
                               onClick={() => setActionsMenuLeadId(null)}

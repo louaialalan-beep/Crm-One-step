@@ -1181,12 +1181,20 @@ export const ReportsModulePage: React.FC = () => {
     return () => unsub();
   }, [prefUid, firebaseUser, isPreviewMode, syncStatus]);
 
+  const orgReportsStorageKey = `${STORAGE_KEYS.REPORTS}_${currentOrgId || 'default'}`;
+  const orgFoldersStorageKey = `${STORAGE_KEYS.FOLDERS}_${currentOrgId || 'default'}`;
+  const orgSchedulesStorageKey = `${STORAGE_KEYS.SCHEDULES}_${currentOrgId || 'default'}`;
+
   const [reports, setReports] = useState<ReportDefinition[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.REPORTS);
+      const saved = localStorage.getItem(`${STORAGE_KEYS.REPORTS}_${currentOrgId || 'default'}`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(
+            (r: ReportDefinition) => r.isStandard || !r.org_id || r.org_id === currentOrgId
+          );
+        }
       }
     } catch {
       // ignore storage errors
@@ -1196,7 +1204,7 @@ export const ReportsModulePage: React.FC = () => {
 
   const [folders, setFolders] = useState<ReportFolder[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.FOLDERS);
+      const saved = localStorage.getItem(`${STORAGE_KEYS.FOLDERS}_${currentOrgId || 'default'}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -1209,7 +1217,7 @@ export const ReportsModulePage: React.FC = () => {
 
   const [schedules, setSchedules] = useState<ExtendedReportSchedule[] | undefined>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SCHEDULES);
+      const saved = localStorage.getItem(`${STORAGE_KEYS.SCHEDULES}_${currentOrgId || 'default'}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -1222,29 +1230,87 @@ export const ReportsModulePage: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.REPORTS, JSON.stringify(reports));
+      const saved = localStorage.getItem(orgReportsStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setReports(
+            parsed.filter(
+              (r: ReportDefinition) => r.isStandard || !r.org_id || r.org_id === currentOrgId
+            )
+          );
+        } else {
+          setReports(STANDARD_REPORTS);
+        }
+      } else {
+        setReports(STANDARD_REPORTS);
+      }
     } catch {
-      // ignore
+      setReports(STANDARD_REPORTS);
     }
-  }, [reports]);
+  }, [currentOrgId, orgReportsStorageKey]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.FOLDERS, JSON.stringify(folders));
+      const saved = localStorage.getItem(orgFoldersStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setFolders(parsed);
+        } else {
+          setFolders(STANDARD_FOLDERS);
+        }
+      } else {
+        setFolders(STANDARD_FOLDERS);
+      }
+    } catch {
+      setFolders(STANDARD_FOLDERS);
+    }
+  }, [orgFoldersStorageKey]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(orgSchedulesStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSchedules(parsed);
+        } else {
+          setSchedules(undefined);
+        }
+      } else {
+        setSchedules(undefined);
+      }
+    } catch {
+      setSchedules(undefined);
+    }
+  }, [orgSchedulesStorageKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(orgReportsStorageKey, JSON.stringify(reports));
     } catch {
       // ignore
     }
-  }, [folders]);
+  }, [orgReportsStorageKey, reports]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(orgFoldersStorageKey, JSON.stringify(folders));
+    } catch {
+      // ignore
+    }
+  }, [folders, orgFoldersStorageKey]);
 
   useEffect(() => {
     if (schedules) {
       try {
-        localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(schedules));
+        localStorage.setItem(orgSchedulesStorageKey, JSON.stringify(schedules));
       } catch {
         // ignore
       }
     }
-  }, [schedules]);
+  }, [orgSchedulesStorageKey, schedules]);
 
   // Active Security Preset
   const [selectedSecurityId, setSelectedSecurityId] = useState<string>('ceo');
@@ -1284,71 +1350,218 @@ export const ReportsModulePage: React.FC = () => {
   };
 
   const dataset = useMemo<any>(() => {
-    const liveLeads = orgLeads.map((l) => ({
-      id: l.id,
-      leadUniqueId: l.leadUniqueId || l.unique_id,
-      fullName: l.fullName,
-      company: l.company || l.city || 'منشأة تجارية',
-      source: l.source || 'مباشر',
-      campaignName: l.campaign || 'حملة مباشرة',
-      status: l.status,
-      leadScore: l.leadScore ?? l.aiScore ?? 80,
-      valueSAR: Number(l.estimatedValue ?? (l as any).valueSAR ?? l.approvedBudget ?? 150000),
-      estimatedValueSAR: Number(l.estimatedValue ?? (l as any).valueSAR ?? l.approvedBudget ?? 150000),
-      responseMinutes: 2.0,
-      ownerId: 'usr-1',
-      ownerName: l.ownerName || l.assignedToName || 'سلمان القحطاني',
-      createdAt: l.createdAt || new Date().toISOString().slice(0, 10),
-    }));
+    const domainCompanyMap: Record<string, string> = {
+      'ofoq-energy.sa': 'شركة أفق للطاقة',
+      'rawabi-retail.sa': 'مجموعة روابي للتجزئة',
+      'almaarifa.sa': 'شركة المعرفة للاستشارات',
+      'telal-re.sa': 'شركة تلال العقارية',
+      'jeelpack.sa': 'مصنع جيل للتغليف',
+      'almarsa-log.sa': 'شركة المرسى للخدمات اللوجستية',
+      'atyaf-fin.sa': 'شركة أطياف للتقنية المالية',
+    };
 
-    const liveContacts = orgContacts.map((c) => ({
-      id: c.id,
-      leadUniqueId: c.leadUniqueId || c.id,
-      fullName: c.fullName,
-      accountName: c.accountName,
-      channel: c.channel,
-      totalOrdersCount: c.repeatOrderCount || 1,
-      lifetimeValueSAR: c.lifetimeRevenue || 0,
-      primarySource: c.primarySource || 'مباشر',
-      lastOrderSource: c.lastTouchSource || c.primarySource || 'مباشر',
-      ownerId: 'usr-1',
-      ownerName: c.ownerName,
-    }));
+    const resolveLeadCompany = (l: any): string => {
+      if (l.company && String(l.company).trim() && l.company !== l.city) {
+        return String(l.company).trim();
+      }
+      const matchedContact = orgContacts.find(
+        (c) =>
+          (l.unique_id && c.leadUniqueId === l.unique_id) ||
+          (l.email && c.email === l.email) ||
+          (l.fullName && c.fullName === l.fullName)
+      );
+      if (matchedContact?.accountName) return matchedContact.accountName;
+      const emailDomain = String(l.email || '').split('@')[1]?.toLowerCase() || '';
+      if (emailDomain && domainCompanyMap[emailDomain]) {
+        return domainCompanyMap[emailDomain];
+      }
+      if (emailDomain && !['gmail.com', 'hotmail.com', 'yahoo.com', 'outlook.com'].includes(emailDomain)) {
+        const matchedAccount = orgAccounts.find(
+          (a) => a.website && a.website.toLowerCase().includes(emailDomain)
+        );
+        if (matchedAccount?.name) return matchedAccount.name;
+      }
+      return 'غير محدد';
+    };
 
-    const liveAccounts = orgAccounts.map((a) => ({
-      id: a.id,
-      name: a.name,
-      industry: a.industry,
-      city: a.city,
-      tier: a.tier,
-      annualRevenueSAR: a.annualRevenue,
-      openDealsCount: orgDeals.filter((d) => d.accountName === a.name).length,
-      ownerId: 'usr-1',
-      ownerName: a.ownerName,
-    }));
+    const computeDaysWithoutFollowUp = (l: any): number => {
+      if (typeof l.daysWithoutFollowUp === 'number' && !Number.isNaN(l.daysWithoutFollowUp)) {
+        return l.daysWithoutFollowUp;
+      }
+      const label = String(l.lastActivityLabel || '');
+      const daysMatch = label.match(/(\d+)\s*أيام/);
+      if (daysMatch) return Number(daysMatch[1]);
+      if (label.includes('يومين')) return 2;
+      if (label.includes('أمس') || label.includes('يوم')) return 1;
+      if (typeof l.awaitingReplyHours === 'number' && l.awaitingReplyHours > 0) {
+        return Math.max(0, Math.round(l.awaitingReplyHours / 24));
+      }
+      return 0;
+    };
 
-    const liveDeals = orgDeals.map((d) => ({
-      id: d.id,
-      leadUniqueId: d.leadUniqueId || d.id,
-      title: d.title,
-      accountId: d.accountId,
-      accountName: d.accountName,
-      contactId: d.contactId,
-      stage:
-        d.stage === 'مكتملة'
-          ? 'مغلقة - فوز (Closed Won)'
-          : d.stage === 'خسارة'
-          ? 'مغلقة - خسارة (Closed Lost)'
-          : d.stage,
-      amountSAR: d.amount,
-      expectedRevenueSAR: Math.round((d.amount * (d.probability || 0)) / 100),
-      probability: d.probability,
-      lossReason: d.stage === 'خسارة' ? d.nextStep || 'سبب مسجل في البلوبرينت' : '—',
-      closeDate: d.closeDate,
-      cycleDays: 14,
-      ownerId: 'usr-1',
-      ownerName: d.ownerName,
-    }));
+    const expandCustomValues = (customValues?: Record<string, any>) => {
+      if (!customValues || typeof customValues !== 'object') return {};
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(customValues)) {
+        out[k] = v;
+        out[`custom_${k}`] = v;
+      }
+      return out;
+    };
+
+    const liveLeads = orgLeads.map((l) => {
+      const rwqId = l.unique_id || l.leadUniqueId || l.id;
+      const displayName = l.fullName || (l as any).name || '—';
+      const companyName = resolveLeadCompany(l);
+      const valSar = Number(l.estimatedValue ?? (l as any).valueSAR ?? l.approvedBudget ?? 0);
+      const score = Number(l.aiScore ?? l.leadScore ?? 0);
+      const daysNoFollow = computeDaysWithoutFollowUp(l);
+      const tagsStr = Array.isArray(l.tags) ? l.tags.join('، ') : String((l as any).tags || '—');
+
+      return {
+        ...expandCustomValues(l.customValues),
+        id: l.id,
+        unique_id: rwqId,
+        leadUniqueId: rwqId,
+        name: displayName,
+        fullName: displayName,
+        company: companyName,
+        phone: l.phone || '—',
+        email: l.email || '—',
+        city: l.city || '—',
+        channel: l.channel || l.source || 'مباشر',
+        jobTitle: l.jobTitle || '—',
+        source: l.source || l.channel || 'مباشر',
+        campaign: l.campaign || 'حملة مباشرة',
+        campaignName: l.campaign || 'حملة مباشرة',
+        adId: l.adId || '—',
+        status: l.status,
+        aiScore: score,
+        leadScore: score,
+        valueSAR: valSar,
+        estimatedValue: valSar,
+        estimatedValueSAR: valSar,
+        approvedBudget: Number(l.approvedBudget ?? valSar),
+        daysWithoutFollowUp: daysNoFollow,
+        tags: tagsStr || '—',
+        notes: l.notes || '—',
+        followUpAt: l.followUpAt || '—',
+        lastActivityLabel: l.lastActivityLabel || '—',
+        responseMinutes: 2.0,
+        ownerId: l.ownerId || 'usr-1',
+        ownerName: l.ownerName || l.assignedToName || 'سلمان القحطاني',
+        assignedToName: l.assignedToName || l.ownerName || 'سلمان القحطاني',
+        createdAt: l.createdAt || '2026-11-15',
+      };
+    });
+
+    const liveContacts = orgContacts.map((c) => {
+      const ca = c as any;
+      const rwqId = c.leadUniqueId || c.id;
+      const displayName = c.fullName || ca.name || '—';
+      const tagsStr = Array.isArray(c.tags) ? c.tags.join('، ') : String(ca.tags || '—');
+      return {
+        ...expandCustomValues(c.customValues),
+        id: c.id,
+        unique_id: rwqId,
+        leadUniqueId: rwqId,
+        name: displayName,
+        fullName: displayName,
+        roleTitle: ca.roleTitle || c.jobTitle || '—',
+        company: c.accountName || '—',
+        accountName: c.accountName || '—',
+        accountId: c.accountId,
+        phone: c.phone || '—',
+        email: c.email || '—',
+        city: c.city || '—',
+        channel: c.channel || 'واتساب',
+        tags: tagsStr || '—',
+        notes: ca.notes || '—',
+        totalOrdersCount: c.repeatOrderCount || 1,
+        repeatOrderCount: c.repeatOrderCount || 1,
+        lifetimeValueSAR: c.lifetimeRevenue || 0,
+        lifetimeRevenue: c.lifetimeRevenue || 0,
+        primarySource: c.primarySource || 'مباشر',
+        lastOrderSource: c.lastTouchSource || c.primarySource || 'مباشر',
+        lastContactLabel: ca.lastContactLabel || ca.lastInteractionLabel || '—',
+        ownerId: c.ownerId || 'usr-1',
+        ownerName: c.ownerName || 'طارق العتيبي',
+        createdAt: ca.createdAt || '2026-11-10',
+      };
+    });
+
+    const liveAccounts = orgAccounts.map((a) => {
+      const aa = a as any;
+      return {
+        ...expandCustomValues(aa.customValues),
+        id: a.id,
+        name: a.name,
+        industry: a.industry || '—',
+        city: a.city || '—',
+        tier: a.tier || 'قياسي',
+        annualRevenue: Number(a.annualRevenue || 0),
+        annualRevenueSAR: Number(a.annualRevenue || 0),
+        employeesCount: Number(aa.employeesCount ?? aa.employees ?? 50),
+        contactsCount: Number(aa.contactsCount || 1),
+        openDealsCount: orgDeals.filter((d) => d.accountName === a.name).length,
+        phone: aa.phone || '—',
+        website: a.website || '—',
+        vatNumber: aa.vatNumber || '—',
+        notes: aa.notes || '—',
+        ownerId: a.ownerId || 'usr-1',
+        ownerName: a.ownerName || a.accountManager || 'طارق العتيبي',
+        createdAt: aa.createdAt || '2026-11-01',
+      };
+    });
+
+    const liveDeals = orgDeals.map((d) => {
+      const da = d as any;
+      const linkedLead = orgLeads.find(
+        (l) =>
+          (d.leadUniqueId && (l.unique_id === d.leadUniqueId || l.leadUniqueId === d.leadUniqueId)) ||
+          (l.company && d.accountName?.includes(l.company))
+      );
+      const linkedAccount = orgAccounts.find((a) => a.id === d.accountId || a.name === d.accountName);
+      const tagsStr = Array.isArray(da.tags)
+        ? da.tags.join('، ')
+        : Array.isArray(linkedLead?.tags)
+        ? linkedLead!.tags.join('، ')
+        : '—';
+
+      return {
+        ...expandCustomValues(da.customValues),
+        id: d.id,
+        unique_id: d.leadUniqueId || d.id,
+        leadUniqueId: d.leadUniqueId || d.id,
+        title: d.title,
+        accountId: d.accountId,
+        accountName: d.accountName,
+        company: d.accountName,
+        contactId: d.contactId,
+        city: da.city || linkedAccount?.city || linkedLead?.city || 'الرياض',
+        channel: da.channel || linkedLead?.channel || linkedLead?.source || 'واتساب',
+        aiScore: Number(da.aiScore ?? linkedLead?.aiScore ?? d.probability ?? 75),
+        tags: tagsStr,
+        notes: da.notes || d.nextStep || linkedLead?.notes || '—',
+        nextStep: d.nextStep || '—',
+        stage:
+          d.stage === 'مكتملة'
+            ? 'مغلقة - فوز (Closed Won)'
+            : d.stage === 'خسارة'
+            ? 'مغلقة - خسارة (Closed Lost)'
+            : d.stage,
+        amount: Number(d.amount || 0),
+        amountSAR: Number(d.amount || 0),
+        expectedRevenueSAR: Math.round(((Number(d.amount) || 0) * (d.probability || 0)) / 100),
+        probability: Number(d.probability || 0),
+        lossReason: d.stage === 'خسارة' ? d.nextStep || 'سبب مسجل في البلوبرينت' : '—',
+        closeDate: d.closeDate || '2026-11-30',
+        cycleDays: 14,
+        ownerId: d.ownerId || 'usr-1',
+        ownerName: d.ownerName || 'طارق العتيبي',
+        createdAt: da.createdAt || d.closeDate || '2026-11-12',
+      };
+    });
 
     const liveQuotes = orgQuotes.map((q) => ({
       id: q.id,
@@ -1357,8 +1570,12 @@ export const ReportsModulePage: React.FC = () => {
       subject: q.subject,
       accountName: q.accountName,
       status: q.status,
-      totalAmountSAR: q.totalAmount,
+      subtotalSAR: Number((q as any).subtotalAmount ?? q.totalAmount ?? 0),
+      discountSAR: Number((q as any).discountAmount ?? 0),
+      totalSAR: Number(q.totalAmount || 0),
+      totalAmountSAR: Number(q.totalAmount || 0),
       validUntil: q.validUntil,
+      notes: (q as any).notes || '—',
       ownerId: 'usr-1',
       ownerName: q.ownerName || 'طارق العتيبي',
     }));
@@ -1370,7 +1587,9 @@ export const ReportsModulePage: React.FC = () => {
       leadUniqueId: so.leadUniqueId || so.dealId || so.id,
       accountName: so.accountName,
       status: so.status,
-      totalAmountSAR: so.totalAmount,
+      totalSAR: Number(so.totalAmount || 0),
+      totalAmountSAR: Number(so.totalAmount || 0),
+      orderDate: so.deliveryDate,
       deliveryDate: so.deliveryDate,
       ownerId: 'usr-1',
       ownerName: so.ownerName || 'طارق العتيبي',
@@ -1382,10 +1601,12 @@ export const ReportsModulePage: React.FC = () => {
       leadUniqueId: inv.leadUniqueId || inv.orderId || inv.id,
       accountName: inv.accountName,
       status: inv.status,
-      amountSAR: inv.subtotalAmount,
-      vatSAR: inv.vatAmount,
-      totalWithVatSAR: inv.totalWithVat,
+      amountSAR: Number(inv.subtotalAmount || 0),
+      vatSAR: Number(inv.vatAmount || 0),
+      totalWithVatSAR: Number(inv.totalWithVat || inv.totalAmount || 0),
+      paidAmountSAR: Number(inv.paidAmount || 0),
       daysOverdue: inv.status === 'متأخرة' ? 12 : 0,
+      issueDate: inv.issueDate || inv.dueDate,
       dueDate: inv.dueDate,
       ownerId: 'usr-1',
       ownerName: inv.ownerName || 'طارق العتيبي',
@@ -1400,6 +1621,7 @@ export const ReportsModulePage: React.FC = () => {
       status: t.status,
       dueDate: t.dueDate,
       assignedToName: t.assignedToName,
+      notes: (t as any).notes || '—',
       ownerId: 'usr-1',
       ownerName: t.assignedToName,
     }));
@@ -1410,11 +1632,17 @@ export const ReportsModulePage: React.FC = () => {
       touchOrder: idx + 1,
       touchRole: idx === 0 ? 'First Touch (أول تفاعل)' : 'Follow-up Touch',
       channel: tp.channel,
+      source: tp.channel,
+      medium: tp.eventType || tp.channel,
       campaignName: tp.campaign || 'مباشر',
+      adId: tp.adId || '—',
+      fbclid: (tp as any).fbclid || '—',
+      isReengaged: idx > 0,
       eventType: tp.eventType || tp.channel,
       summary: tp.summary,
       attributedRevenueSAR: 0,
-      occurredAt: tp.timestamp,
+      timestamp: tp.timestamp || tp.occurredAt,
+      occurredAt: tp.timestamp || tp.occurredAt,
       ownerId: 'usr-1',
       ownerName: currentUser?.fullName || 'طارق العتيبي',
     }));
@@ -1423,13 +1651,17 @@ export const ReportsModulePage: React.FC = () => {
       .filter((c: any) => !c.org_id || c.org_id === currentOrgId)
       .map((c: any) => ({
         id: c.id,
+        name: c.name,
         campaignName: c.name,
+        channel: c.channel,
         platform: c.channel,
+        status: c.status || 'نشطة',
         spendSAR: c.spendSAR,
         leadsGenerated: c.leadsGenerated,
         wonDealsCount: c.dealsWon,
         revenueSAR: c.revenueAttributed,
         roas: c.roas,
+        sentCount: c.sentCount || 0,
         cplSAR: c.leadsGenerated > 0 ? Math.round(c.spendSAR / c.leadsGenerated) : 0,
         ownerId: 'usr-1',
         ownerName: currentUser?.fullName || 'طارق العتيبي',
@@ -1456,7 +1688,8 @@ export const ReportsModulePage: React.FC = () => {
       dealTitle: sh.dealTitle,
       fromStage: sh.fromStage,
       toStage: sh.toStage,
-      durationDays: sh.durationDays,
+      dwellDays: Number(sh.dwellDays ?? sh.durationDays ?? 2),
+      durationDays: Number(sh.durationDays ?? sh.dwellDays ?? 2),
       changedBy: sh.changedBy,
       ownerId: 'usr-1',
       ownerName: sh.changedBy,
@@ -1466,15 +1699,20 @@ export const ReportsModulePage: React.FC = () => {
     const liveOrderAttributions = orgOrderAttributions.map((oa) => ({
       id: oa.id,
       orderCode: oa.orderNumber,
+      orderIndex: oa.orderIndex,
       orderSequence: oa.orderIndex,
+      orderSequenceLabel: `الطلب #${oa.orderIndex}`,
       leadUniqueId: oa.leadUniqueId,
       customerName: oa.contactName,
       accountName: oa.accountName,
-      acquisitionChannel: oa.touchChannel,
+      channel: oa.touchChannel || oa.channel,
+      acquisitionChannel: oa.touchChannel || oa.channel,
       campaignName: oa.campaign,
       touchpointType: oa.touchLabel,
       orderAmountSAR: oa.amount ?? oa.orderAmountSAR ?? 0,
+      roasMultiplier: 6.4,
       vatAmountSAR: Math.round((oa.amount ?? oa.orderAmountSAR ?? 0) * 0.15),
+      orderedAt: oa.orderedAt,
       orderDate: oa.orderedAt,
       ownerId: 'usr-1',
       ownerName: currentUser?.fullName || 'طارق العتيبي',
@@ -1549,23 +1787,27 @@ export const ReportsModulePage: React.FC = () => {
   };
 
   const handleSaveReport = (savedReport: ReportDefinition, runImmediately: boolean) => {
+    const reportWithOrg: ReportDefinition = {
+      ...savedReport,
+      org_id: savedReport.org_id || currentOrgId,
+    };
     setReports((prev) => {
-      const exists = prev.some((r) => r.id === savedReport.id);
+      const exists = prev.some((r) => r.id === reportWithOrg.id);
       if (exists) {
-        return prev.map((r) => (r.id === savedReport.id ? savedReport : r));
+        return prev.map((r) => (r.id === reportWithOrg.id ? reportWithOrg : r));
       }
-      return [savedReport, ...prev];
+      return [reportWithOrg, ...prev];
     });
     setIsWizardOpen(false);
     setEditingReport(null);
     setIsCloneWizard(false);
 
     if (runImmediately) {
-      setActiveReportId(savedReport.id);
+      setActiveReportId(reportWithOrg.id);
       setViewMode('viewer');
-      showToast(`تم حفظ وتشغيل التقرير "${savedReport.name}" بنجاح`);
+      showToast(`تم حفظ وتشغيل التقرير "${reportWithOrg.name}" بنجاح`);
     } else {
-      showToast(`تم حفظ التقرير "${savedReport.name}" في المجلد المختار`);
+      showToast(`تم حفظ التقرير "${reportWithOrg.name}" في المجلد المختار`);
     }
   };
 

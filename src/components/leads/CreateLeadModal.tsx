@@ -29,12 +29,17 @@ import {
 import { useCrm } from '../../context/CrmContext';
 import type { LeadChannel, LeadStatus } from '../../types/crm';
 import { generateLeadUniqueId } from '../../utils/formatters';
+import type { CsvImportResult } from '../../context/LeadsContactsContext';
+import { ZohoImportWizard } from '../common/ZohoImportWizard';
 import {
+  CHANNEL_LABELS,
   findLiveDuplicatesForInput,
   isValidEmailFormat,
   isValidSaudiWhatsappPhone,
   LEAD_OWNERS,
   LEAD_STAGES,
+  normalizeEmail,
+  normalizePhone,
   parseLeadsCsv,
   pickRoundRobinOwner,
 } from '../../utils/leadsLogic';
@@ -45,11 +50,13 @@ interface CreateLeadModalProps {
   onClose: () => void;
   onCreated: (leadId: string) => void;
   onInspectExisting: (leadId: string) => void;
+  onCsvImported?: (result: CsvImportResult) => void;
 }
 
-const SAMPLE_CSV = `الاسم الكامل,الجوال,البريد الإلكتروني,القناة المفضلة,المدينة / الدولة,مصدر الاستقطاب الأساسي,المرحلة,مالك السجل,الوسوم,الملاحظات
-ياسر عبد الله الفوزان,+966 55 812 9044,y.alfozan@najd-tech.sa,واتساب,"الرياض، السعودية",إعلان ميتا - السحابة Q4,جديد,سلمان القحطاني,ساخن | طلب_فوري,مهتم بالربط المباشر مع واتساب الأعمال
-ريم محمد العتيبي,+966 50 944 1180,r.alotaibi@madar-srv.sa,إنستغرام,"جدة، السعودية",حملة إنستغرام الممولة,تم التواصل,نورة السبيعي,عرض_حي,تطلب حجز جلسة عرض حي الأسبوع القادم`;
+const SAMPLE_CSV = `الاسم الكامل,اسم الشركة,الجوال,البريد الإلكتروني,القناة المفضلة,المدينة / الدولة,مصدر الاستقطاب الأساسي,المرحلة,درجة التأهيل AI,مالك السجل,الوسوم,الملاحظات
+ياسر عبد الله الفوزان,شركة نجد للحلول التقنية,+966 55 812 9044,y.alfozan@najd-tech.sa,واتساب,"الرياض، السعودية",إعلان ميتا - السحابة Q4,مؤهل,92%,سلمان القحطاني,ساخن | طلب_فوري,مهتم بالربط المباشر مع واتساب الأعمال
+ريم محمد العتيبي,مجموعة مدار للخدمات اللوجستية,+966 50 944 1180,r.alotaibi@madar-srv.sa,إنستغرام,"جدة، السعودية",حملة إنستغرام الممولة,تحت المتابعة,81%,نورة السبيعي,عرض_حي,تطلب حجز جلسة عرض حي الأسبوع القادم
+فهد عبد العزيز الدوسري,مؤسسة آفاق الرقمية,+966 54 320 7741,f.aldosari@afaq-digital.sa,مكالمة,"الدمام، السعودية",اتصال مبيعات مباشر,جديد,68%,طارق العتيبي,متابعة_سريعة,استفسار عن باقة المؤسسات`;
 
 const LEAD_SOURCES = [
   'إعلانات ميتا (Lead Ads)',
@@ -103,11 +110,13 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   onClose,
   onCreated,
   onInspectExisting,
+  onCsvImported,
 }) => {
   const {
     leads,
     customFields,
     currentUser,
+    currentOrgId,
     getFieldAccess,
     createLead,
     importLeadsBatch,
@@ -205,6 +214,59 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   );
 
   const parsedCsvDrafts = useMemo(() => parseLeadsCsv(csvText), [csvText]);
+
+  const csvAnalysis = useMemo(() => {
+    const existingPhones = new Set<string>();
+    const existingEmails = new Set<string>();
+
+    for (const l of leads) {
+      const p = normalizePhone(l.phone);
+      if (p.length >= 7) existingPhones.add(p);
+      const e = normalizeEmail(l.email);
+      if (e) existingEmails.add(e);
+    }
+
+    const batchPhones = new Set<string>();
+    const batchEmails = new Set<string>();
+
+    const analyzedRows = parsedCsvDrafts.map((row, index) => {
+      const normPhone = normalizePhone(row.phone);
+      const normEmail = normalizeEmail(row.email);
+
+      const isExistingDup =
+        (normPhone.length >= 7 && existingPhones.has(normPhone)) ||
+        (Boolean(normEmail) && existingEmails.has(normEmail));
+      const isBatchDup =
+        (normPhone.length >= 7 && batchPhones.has(normPhone)) ||
+        (Boolean(normEmail) && batchEmails.has(normEmail));
+
+      if (normPhone.length >= 7) batchPhones.add(normPhone);
+      if (normEmail) batchEmails.add(normEmail);
+
+      return {
+        ...row,
+        rowNumber: index + 1,
+        isDuplicate: isExistingDup || isBatchDup,
+        duplicateReason: isExistingDup
+          ? 'مكرر في المؤسسة الحالية'
+          : isBatchDup
+          ? 'مكرر داخل ملف CSV'
+          : null,
+      };
+    });
+
+    const readyCount = analyzedRows.filter((r) => !r.isDuplicate).length;
+    const duplicateCount = analyzedRows.filter((r) => r.isDuplicate).length;
+    const normalizedCount = analyzedRows.filter((r) => r.normalizationNotes.length > 0).length;
+
+    return {
+      rows: analyzedRows,
+      previewFirstFive: analyzedRows.slice(0, 5),
+      readyCount,
+      duplicateCount,
+      normalizedCount,
+    };
+  }, [leads, parsedCsvDrafts]);
 
   const resetManualForm = useCallback(() => {
     setOwnerSelection(ROUND_ROBIN_VALUE);
@@ -317,6 +379,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         };
 
         const created = await createLead({
+          unique_id: nextUniqueId,
           fullName: fullNameCombined,
           phone: combinedPhone || undefined,
           email: email.trim() || undefined,
@@ -367,6 +430,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       email,
       firstName,
       lastName,
+      nextUniqueId,
       notes,
       onClose,
       onCreated,
@@ -427,8 +491,9 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     }
     setSubmitting(true);
     try {
-      await importLeadsBatch(parsedCsvDrafts);
+      const result = await importLeadsBatch(parsedCsvDrafts);
       setCsvText('');
+      onCsvImported?.(result);
       onClose();
     } finally {
       setSubmitting(false);
@@ -437,130 +502,24 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
   if (!open) return null;
 
-  // CSV Import remains a focused dialog when opened from split-button dropdown
+  // CSV Import renders the 5-step Zoho CRM Import Wizard
   if (initialTab === 'csv') {
     return (
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label="استيراد عملاء من CSV"
-      >
-        <div className="fixed inset-0 bg-[#0F172A]/45" onClick={onClose} aria-hidden="true" />
-        <div className="relative z-10 flex w-full max-w-2xl flex-col rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] drawer-surface max-h-[90vh]">
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669]">
-                <FileSpreadsheet className="h-5 w-5" />
-              </div>
-              <div>
-                <h2 className="text-[16px] font-bold text-[#0F172A]">استيراد عملاء من ملف CSV</h2>
-                <p className="text-[12px] text-[#64748B]">
-                  توليد معرف RWQ تلقائياً لكل صف مستورد مع ربط قنوات الاستقطاب.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="إغلاق نافذة استيراد CSV"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <form onSubmit={handleImportSubmit} className="flex flex-1 flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {errorMsg && (
-                <div className="rounded-md border border-[#FECDD3] bg-[#FFF1F2] px-3 py-2 text-[12px] font-semibold text-[#E11D48]">
-                  {errorMsg}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-4">
-                <div className="flex items-center gap-2.5">
-                  <FileSpreadsheet className="h-5 w-5 text-[#10B981]" />
-                  <div>
-                    <p className="text-[13px] font-bold text-[#0F172A]">رفع ملف CSV أو لصق البيانات</p>
-                    <p className="text-[11px] text-[#64748B]">
-                      يدعم الأعمدة العربية والإنجليزية مع توليد معرف RWQ تلقائياً لكل صف.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCsvText(SAMPLE_CSV)}
-                    className="h-8 rounded border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
-                  >
-                    تحميل نموذج تجريبي
-                  </button>
-                  <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded bg-[#2563EB] px-3 text-[11px] font-semibold text-[#FFFFFF] hover:bg-[#1D4ED8]">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>اختيار ملف</span>
-                    <input
-                      type="file"
-                      accept=".csv,text/csv"
-                      onChange={handleCsvFileChange}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <textarea
-                rows={5}
-                value={csvText}
-                onChange={(e) => setCsvText(e.target.value)}
-                placeholder="الصق محتوى CSV هنا..."
-                className="w-full rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] p-3 text-[12px] font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
-              />
-
-              {parsedCsvDrafts.length > 0 && (
-                <div className="rounded-lg border border-[#E2E8F0] overflow-hidden">
-                  <div className="bg-[#F8FAFC] px-3 py-2 text-[12px] font-bold text-[#0F172A] border-b border-[#E2E8F0] tabular-nums">
-                    معاينة الصفوف الجاهزة للاستيراد ({parsedCsvDrafts.length})
-                  </div>
-                  <div className="max-h-40 overflow-y-auto divide-y divide-[#E2E8F0]">
-                    {parsedCsvDrafts.map((row, idx) => (
-                      <div key={idx} className="flex items-center justify-between px-3 py-2 text-[12px]">
-                        <div>
-                          <span className="font-semibold text-[#0F172A]">{row.fullName}</span>
-                          <span className="text-[#64748B]"> · {row.city || row.source || '—'}</span>
-                        </div>
-                        <span className="text-[11px] text-[#475569] tabular-nums">
-                          {row.phone || '—'} · {row.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-4 text-[13px] font-medium text-[#0F172A]"
-              >
-                إلغاء
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || parsedCsvDrafts.length === 0}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 text-[13px] font-semibold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
-              >
-                <Upload className="h-4 w-4" />
-                <span>
-                  {submitting ? 'جاري الاستيراد...' : `استيراد ${parsedCsvDrafts.length} عملاء`}
-                </span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
+      <ZohoImportWizard
+        module="leads"
+        open={open}
+        onClose={onClose}
+        onCompleted={(res) => {
+          onCsvImported?.({
+            importedCount: res.addedCount + res.updatedCount,
+            skippedDuplicatesCount: res.skippedCount,
+            addedCount: res.addedCount,
+            updatedCount: res.updatedCount,
+            skippedCount: res.skippedCount,
+            orgId: res.orgId,
+          });
+        }}
+      />
     );
   }
 

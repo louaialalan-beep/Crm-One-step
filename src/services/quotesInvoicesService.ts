@@ -63,7 +63,7 @@ export function computeOneStepFinancials(params: {
             name: params.dealTitle || 'باقة Crm-One-step المؤسسية المتكاملة',
             description: 'ترخيص سنوي شامل مع الربط السحابي والدعم الفني',
             quantity: 1,
-            unitPrice: Math.round((Math.max(1000, params.dealAmount || 115000) / 1.15) * 100) / 100,
+            unitPrice: Math.max(0, Number(params.dealAmount) || 100000),
             discountType: 'percentage',
             discountValue: 0,
             vatRate: 15,
@@ -418,6 +418,23 @@ async function sha256Base64Client(input: string): Promise<string> {
   return btoa(input.slice(0, 32).padEnd(32, '0'));
 }
 
+export function deriveUniqueCustomerVatNumber(accountName?: string, seedId?: string): string {
+  const clean = (accountName || '').trim();
+  if (!clean || clean === 'عميل فردي B2C' || clean.includes('B2C')) {
+    return '';
+  }
+  const source = `${clean}::${(seedId || '').trim()}`;
+  let hash = 2166136261;
+  for (let i = 0; i < source.length; i += 1) {
+    hash ^= source.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const nineDigits = String(100000000 + (Math.abs(hash) % 899999999))
+    .padStart(9, '0')
+    .slice(0, 9);
+  return `3${nineDigits}00003`;
+}
+
 export async function generateZatcaPhase2ArtifactClient(
   invoice: Invoice,
   submissionMode: 'AUTO' | 'CLEARANCE' | 'REPORTING' = 'AUTO',
@@ -447,7 +464,11 @@ export async function generateZatcaPhase2ArtifactClient(
   const sellerVat = escapeXmlText(invoice.sellerVatNumber || '310122393500003');
   const sellerCr = escapeXmlText(invoice.sellerCrNumber || '1010849201');
   const buyerName = escapeXmlText(invoice.accountName || 'عميل مؤسسي');
-  const buyerVat = escapeXmlText(invoice.buyerVatNumber || '300948192000003');
+  const resolvedBuyerVat =
+    invoice.buyerVatNumber?.trim() ||
+    deriveUniqueCustomerVatNumber(invoice.accountName, invoice.accountId || invoice.id) ||
+    '';
+  const buyerVat = escapeXmlText(resolvedBuyerVat);
 
   const items: FinancialLineItem[] =
     fin.lineItems.length > 0

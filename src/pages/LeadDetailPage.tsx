@@ -36,9 +36,22 @@ import type {
 } from '../types/crm';
 import { ConvertLeadModal } from '../components/leads/ConvertLeadModal';
 import { getArabicInitials } from '../components/leads/LeadChannelIcon';
-import { CHANNEL_LABELS, LEAD_OWNERS } from '../utils/leadsLogic';
-
-const BLUEPRINT_STEPS: LeadStatus[] = ['جديد', 'تم التواصل', 'مؤهل للتحويل'];
+import { CHANNEL_LABELS, LEAD_OWNERS, LEAD_STAGES } from '../utils/leadsLogic';
+import EntityEmailTimelineTab from '../components/email/EntityEmailTimelineTab';
+import {
+  getEntityEmailMessages,
+  sendEntityEmailReply,
+  type EmailMessageItem,
+} from '../services/emailService';
+import {
+  getActiveLeadBlueprintForOrg,
+  mapBlueprintStageToLeadPatch,
+  resolveCurrentBlueprintStageForLead,
+  validateLeadBlueprintTransition,
+  type BlueprintStageNode,
+  type BlueprintTransitionConfig,
+} from '../utils/leadsBlueprintEngine';
+import { LeadBlueprintTransitionModal } from '../components/leads/LeadBlueprintTransitionModal';
 
 const QUICK_REPLIES: Array<{ command: string; label: string; template: string }> = [
   {
@@ -119,15 +132,46 @@ export const LeadDetailPage: React.FC = () => {
     return lead?.assignedToName ? Array.from(new Set([lead.assignedToName, ...list])) : list;
   }, [lead?.assignedToName, users]);
 
-  const activeBlueprintSteps = useMemo<LeadStatus[]>(() => {
-    const leadBp = blueprints.find(
-      (bp) => bp.active && (bp.module.includes('العملاء') || bp.module.toLowerCase().includes('lead'))
+  const [blueprintVersionTick, setBlueprintVersionTick] = useState(0);
+
+  useEffect(() => {
+    const handleBpUpdated = () => setBlueprintVersionTick((prev) => prev + 1);
+    window.addEventListener('riwaq-blueprints-updated', handleBpUpdated);
+    return () => window.removeEventListener('riwaq-blueprints-updated', handleBpUpdated);
+  }, []);
+
+  // Load the organization's active Lead Blueprint (if active in /settings/blueprints)
+  const activeLeadBlueprint = useMemo(
+    () => getActiveLeadBlueprintForOrg(currentOrgId, blueprints),
+    [blueprints, currentOrgId, blueprintVersionTick]
+  );
+
+  const isLockedByCustomBlueprint = Boolean(activeLeadBlueprint);
+
+  const activeBlueprintStages = useMemo<BlueprintStageNode[]>(() => {
+    if (!activeLeadBlueprint) return [];
+    const onCanvas = activeLeadBlueprint.stages.filter((s) => s.onCanvas);
+    return onCanvas.length > 0 ? onCanvas : activeLeadBlueprint.stages;
+  }, [activeLeadBlueprint]);
+
+  const currentBlueprintStage = useMemo<BlueprintStageNode | null>(() => {
+    if (!lead || !activeLeadBlueprint) return null;
+    return resolveCurrentBlueprintStageForLead(lead, activeLeadBlueprint);
+  }, [lead, activeLeadBlueprint]);
+
+  const outgoingBlueprintTransitions = useMemo<BlueprintTransitionConfig[]>(() => {
+    if (!activeLeadBlueprint || !currentBlueprintStage) return [];
+    return activeLeadBlueprint.transitions.filter(
+      (t) => t.enabled && t.fromStageId === currentBlueprintStage.id
     );
-    if (leadBp?.stageSteps && leadBp.stageSteps.length > 0) {
-      return leadBp.stageSteps as LeadStatus[];
-    }
-    return BLUEPRINT_STEPS;
-  }, [blueprints]);
+  }, [activeLeadBlueprint, currentBlueprintStage]);
+
+  const [blueprintErrorBanner, setBlueprintErrorBanner] = useState<string | null>(null);
+  const [pendingTransitionGate, setPendingTransitionGate] = useState<{
+    transition: BlueprintTransitionConfig;
+    fromStage: BlueprintStageNode;
+    toStage: BlueprintStageNode;
+  } | null>(null);
 
   const activeQuickReplies = useMemo(() => {
     const filtered = (quickReplies ?? []).filter(
@@ -162,6 +206,12 @@ export const LeadDetailPage: React.FC = () => {
   const [chatChannel, setChatChannel] = useState<InboxMessage['channel']>('whatsapp');
   const [toastBanner, setToastBanner] = useState<string | null>(null);
 
+  const [emailMessages, setEmailMessages] = useState<EmailMessageItem[]>([]);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
+
   const menuRef = useRef<HTMLDivElement>(null);
   const taskInputRef = useRef<HTMLInputElement>(null);
 
@@ -184,7 +234,17 @@ export const LeadDetailPage: React.FC = () => {
     ) {
       setChatChannel(lead.channel);
     }
-  }, [lead]);
+    const targetEmail = (lead.email || 'client@enterprise-sa.com').trim();
+    setEmailTo(targetEmail);
+    setEmailSubject(`متابعة عرض السعر والخدمات — (${lead.unique_id})`);
+    void getEntityEmailMessages({
+      orgId: currentOrgId,
+      leadUid: lead.unique_id,
+      leadId: lead.id,
+      customerEmail: targetEmail,
+      customerName: lead.fullName,
+    }).then((list) => setEmailMessages(list));
+  }, [currentOrgId, lead]);
 
   const leadCustomFields = useMemo(
     () =>
@@ -252,6 +312,44 @@ export const LeadDetailPage: React.FC = () => {
     if (!canUpdateLead) return;
     void updateLeadFields(lead.id, patch);
     triggerAutoSaveIndicator();
+  };
+
+  const handleRequestBlueprintTransition = (targetStage: BlueprintStageNode) => {
+    if (!canUpdateLead || !activeLeadBlueprint || !currentBlueprintStage) return;
+    if (targetStage.id === currentBlueprintStage.id) return;
+
+    const validation = validateLeadBlueprintTransition({
+      lead,
+      blueprint: activeLeadBlueprint,
+      fromStage: currentBlueprintStage,
+      toStage: targetStage,
+      currentUserRoleLabel: activeProfile?.name,
+    });
+
+    if (!validation.allowed || !validation.transition) {
+      setBlueprintErrorBanner(
+        validation.reason ||
+          `انتقال غير مصرح به: لا يوجد مسار انتقال مباشر من "${currentBlueprintStage.title}" إلى "${targetStage.title}" في البلوبرينت النشط.`
+      );
+      return;
+    }
+
+    setBlueprintErrorBanner(null);
+
+    if (validation.requiresDuringGate) {
+      setPendingTransitionGate({
+        transition: validation.transition,
+        fromStage: currentBlueprintStage,
+        toStage: targetStage,
+      });
+      return;
+    }
+
+    const patch = mapBlueprintStageToLeadPatch(lead, targetStage);
+    handleFieldSave(patch);
+    setToastBanner(
+      `تم تنفيذ الانتقال "${validation.transition.name}" وتحديث المرحلة إلى "${targetStage.title}".`
+    );
   };
 
   const handleCustomFieldChange = (fieldKey: string, value: string | number | boolean) => {
@@ -323,6 +421,33 @@ export const LeadDetailPage: React.FC = () => {
       companyName: lead.city || lead.source,
     });
     setChatText('');
+  };
+
+  const handleSendWidgetEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailTo.trim() || !emailSubject.trim() || !emailBody.trim()) return;
+    setEmailSending(true);
+    try {
+      const created = await sendEntityEmailReply({
+        orgId: currentOrgId,
+        leadUid: lead.unique_id,
+        leadId: lead.id,
+        toEmail: emailTo.trim(),
+        subject: emailSubject.trim(),
+        bodyText: emailBody.trim(),
+      });
+      setEmailMessages((prev) => [created, ...prev]);
+      await addLeadTouchpoint(lead.id, {
+        channel: 'بريد إلكتروني',
+        eventType: 'رسالة بريد صادرة (SMTP)',
+        campaign: emailSubject.trim(),
+        summary: `إرسال بريد إلى ${emailTo.trim()}: ${emailSubject.trim()}`,
+      });
+      setEmailBody('');
+      setToastBanner(`تم إرسال البريد الإلكتروني إلى ${emailTo.trim()} وتوثيقه في سجل العميل.`);
+    } finally {
+      setEmailSending(false);
+    }
   };
 
   const showSlashPalette = chatText.trim().startsWith('/');
@@ -540,60 +665,285 @@ export const LeadDetailPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Blueprint Stage Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {activeBlueprintSteps.map((step, idx) => {
-              const currentIdx = activeBlueprintSteps.indexOf(lead.status);
-              const isCurrent = lead.status === step;
-              const isDone = currentIdx > idx;
+        {/* Direct Status Dropdown Bar (when Blueprint is disabled) OR Active Organization Blueprint Bar & Conditions */}
+        {!isLockedByCustomBlueprint || !activeLeadBlueprint ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label
+                htmlFor="lead-header-status-select"
+                className="text-[12px] font-bold text-[#334155]"
+              >
+                الحالة (Lead Status):
+              </label>
+              <div className="relative inline-flex items-center">
+                <select
+                  id="lead-header-status-select"
+                  aria-label="الحالة"
+                  value={lead.status}
+                  disabled={!canUpdateLead || getFieldAccess('leads', 'status') === 'read_only'}
+                  onChange={(e) => handleFieldSave({ status: e.target.value as LeadStatus })}
+                  className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] pr-3 pl-8 text-[13px] font-bold text-[#0F172A] shadow-2xs focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15 disabled:opacity-60 cursor-pointer"
+                >
+                  {LEAD_STAGES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
+                <CheckCircle2 className="h-3 w-3" />
+                <span>قابلة للتغيير المباشر (غير مقفلة بـ Blueprint)</span>
+              </span>
+            </div>
 
-              return (
-                <React.Fragment key={step}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {LEAD_STAGES.map((st) => {
+                const isCurrent = lead.status === st;
+                return (
                   <button
+                    key={st}
                     type="button"
-                    disabled={!canUpdateLead}
-                    onClick={() => handleFieldSave({ status: step })}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-semibold transition-colors ${
+                    disabled={!canUpdateLead || getFieldAccess('leads', 'status') === 'read_only'}
+                    onClick={() => handleFieldSave({ status: st })}
+                    className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold transition-colors ${
                       isCurrent
-                        ? 'border-[#2563EB] bg-[#2563EB] text-[#FFFFFF]'
-                        : isDone
-                        ? 'border-[#A7F3D0] bg-[#FFFFFF] text-[#059669]'
+                        ? st === 'غير مهتم'
+                          ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]'
+                          : 'border-[#2563EB] bg-[#2563EB] text-[#FFFFFF]'
                         : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:border-[#CBD5E1]'
                     }`}
                   >
-                    {isDone ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" />
-                    ) : isCurrent ? (
-                      <span className="h-2 w-2 rounded-full bg-[#FFFFFF]" />
-                    ) : null}
-                    <span className="tabular-nums">{idx + 1}.</span>
-                    <span>{step}</span>
+                    <span>{st}</span>
                   </button>
-                  {idx < activeBlueprintSteps.length - 1 && (
-                    <span className="text-[#94A3B8] text-[12px]" aria-hidden="true">
-                      ‹
-                    </span>
-                  )}
-                </React.Fragment>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
+        ) : (
+          <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/65 p-3.5 space-y-3">
+            {/* Row 1: Active Blueprint Header & Full Dynamic Stage Pipeline */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB] px-2.5 py-1 text-[11px] font-bold text-[#FFFFFF]">
+                  <Lock className="h-3 w-3" />
+                  <span>Blueprint نشط: {activeLeadBlueprint.name}</span>
+                </span>
+                <span className="rounded-md border border-[#BFDBFE] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1E40AF]">
+                  المرحلة الحالية: {currentBlueprintStage?.title ?? lead.status} (SLA:{' '}
+                  {currentBlueprintStage?.slaBadge ?? '24 ساعة'})
+                </span>
+              </div>
 
-          <button
-            type="button"
-            disabled={!canUpdateLead}
-            onClick={() => handleFieldSave({ status: 'غير مهتم' })}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-semibold transition-colors ${
-              lead.status === 'غير مهتم'
-                ? 'border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]'
-                : 'text-[#E11D48] hover:bg-[#FFF1F2]'
-            }`}
-          >
-            <XCircle className="h-3.5 w-3.5" />
-            <span>غير مهتم / استبعاد العميل</span>
-          </button>
-        </div>
+              <Link
+                to="/settings/blueprints"
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2563EB] hover:underline"
+              >
+                <span>إدارة مراحل وشروط البلوبرينت</span>
+                <ExternalLink className="h-3 w-3" />
+              </Link>
+            </div>
+
+            {/* Dynamic Stage Nodes from Active Blueprint */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeBlueprintStages.map((stage, idx) => {
+                const currentIdx = activeBlueprintStages.findIndex(
+                  (s) => s.id === currentBlueprintStage?.id
+                );
+                const isCurrent = stage.id === currentBlueprintStage?.id;
+                const isDone =
+                  currentIdx > idx && stage.category !== 'lost' && currentBlueprintStage?.category !== 'lost';
+                const outgoingMatch = outgoingBlueprintTransitions.find(
+                  (t) => t.toStageId === stage.id
+                );
+                const isAuthorizedNext = Boolean(outgoingMatch);
+
+                return (
+                  <React.Fragment key={stage.id}>
+                    <button
+                      type="button"
+                      disabled={!canUpdateLead}
+                      onClick={() => handleRequestBlueprintTransition(stage)}
+                      title={
+                        isCurrent
+                          ? `المرحلة الحالية: ${stage.title}`
+                          : isAuthorizedNext
+                          ? `انتقال مصرح به عبر: ${outgoingMatch?.name}`
+                          : `انتقال غير مصرح به مباشرة من المرحلة الحالية (${currentBlueprintStage?.title})`
+                      }
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-bold transition-all cursor-pointer ${
+                        isCurrent
+                          ? stage.category === 'lost'
+                            ? 'border-[#E11D48] bg-[#E11D48] text-white shadow-xs'
+                            : stage.category === 'won'
+                            ? 'border-[#059669] bg-[#059669] text-white shadow-xs'
+                            : 'border-[#2563EB] bg-[#2563EB] text-white shadow-xs'
+                          : isAuthorizedNext
+                          ? stage.category === 'lost'
+                            ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6]'
+                            : stage.category === 'won'
+                            ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]'
+                            : 'border-[#93C5FD] bg-white text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                          : isDone
+                          ? 'border-[#A7F3D0] bg-white/80 text-[#059669]'
+                          : 'border-[#E2E8F0] bg-white/60 text-[#64748B] opacity-80 hover:border-[#FECDD3]'
+                      }`}
+                    >
+                      {isCurrent ? (
+                        <span className="h-2 w-2 rounded-full bg-white" />
+                      ) : isAuthorizedNext ? (
+                        <Zap className="h-3.5 w-3.5" />
+                      ) : isDone ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" />
+                      ) : (
+                        <Lock className="h-3 w-3 text-[#94A3B8]" />
+                      )}
+                      <span className="tabular-nums">{idx + 1}.</span>
+                      <span>{stage.title}</span>
+                      <span className="text-[10px] font-normal opacity-80">({stage.slaBadge})</span>
+                    </button>
+                    {idx < activeBlueprintStages.length - 1 && (
+                      <span className="text-[#94A3B8] text-[12px]" aria-hidden="true">
+                        ‹
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+
+            {/* Row 2: Authorized Outgoing Transitions & Active Conditions (Before / During / After) */}
+            <div className="rounded-lg border border-[#DBEAFE] bg-white p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[#0F172A]">
+                  الانتقالات المصرح بها من مرحلة &quot;{currentBlueprintStage?.title}&quot; وشروطها:
+                </span>
+                <span className="text-[10px] font-semibold text-[#64748B]">
+                  المسؤول: {currentBlueprintStage?.ownersLabel}
+                </span>
+              </div>
+
+              {outgoingBlueprintTransitions.length === 0 ? (
+                <div className="rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-[12px] font-semibold text-[#065F46]">
+                  وصل العميل إلى مرحلة نهائية ({currentBlueprintStage?.title}) ولا توجد انتقالات لاحقة.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  {outgoingBlueprintTransitions.map((tr) => {
+                    const targetStage = activeLeadBlueprint.stages.find(
+                      (s) => s.id === tr.toStageId
+                    );
+                    if (!targetStage) return null;
+                    const activeConditions = tr.beforeConditions.filter((c) => c.enabled);
+                    const requiredFields = tr.mandatoryFields.filter((f) => f.required);
+                    const requiredChecks = tr.checklist.filter((c) => c.required);
+                    const enabledAfter = tr.afterActions.filter((a) => a.enabled);
+
+                    return (
+                      <div
+                        key={tr.id}
+                        className="flex flex-col justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[12px] font-bold text-[#0F172A]">
+                                {tr.name}
+                              </span>
+                              <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB]">
+                                ← {targetStage.title}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[10px] text-[#64748B]">
+                              الأدوار المصرحة: {tr.roles.join(' ، ') || 'جميع الأدوار'} • SLA:{' '}
+                              {tr.slaDurationLabel}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!canUpdateLead}
+                            onClick={() => handleRequestBlueprintTransition(targetStage)}
+                            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-3 text-[11px] font-bold text-white shadow-2xs transition cursor-pointer ${
+                              tr.tone === 'lost'
+                                ? 'bg-[#E11D48] hover:bg-[#BE123C]'
+                                : tr.tone === 'won'
+                                ? 'bg-[#059669] hover:bg-[#047857]'
+                                : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+                            }`}
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            <span>تنفيذ الانتقال</span>
+                          </button>
+                        </div>
+
+                        {/* Blueprint Conditions Summary Pills (Before / During / After) */}
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#E2E8F0] pt-2 text-[10px]">
+                          {activeConditions.map((cond) => (
+                            <span
+                              key={cond.id}
+                              className="inline-flex items-center gap-1 rounded border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 font-semibold text-[#065F46]"
+                            >
+                              <span>شرط (Before):</span>
+                              <span>
+                                {cond.fieldLabel} {cond.operatorLabel} {cond.valueLabel}
+                              </span>
+                            </span>
+                          ))}
+
+                          {requiredFields.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 font-semibold text-[#1E40AF]">
+                              <span>حقول إلزامية (During):</span>
+                              <span>{requiredFields.map((f) => f.fieldName).join(' + ')}</span>
+                            </span>
+                          )}
+
+                          {requiredChecks.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 font-semibold text-[#B45309]">
+                              <span>قائمة تحقق ({requiredChecks.length})</span>
+                            </span>
+                          )}
+
+                          {tr.requireNotes && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-2 py-0.5 font-semibold text-[#334155]">
+                              <span>ملاحظة إلزامية</span>
+                            </span>
+                          )}
+
+                          {enabledAfter.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[#C7D2FE] bg-[#EEF2FF] px-2 py-0.5 font-semibold text-[#4338CA]">
+                              <span>أتمتة (After): {enabledAfter[0].label}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Unauthorized Transition Blocked Alert */}
+            {blueprintErrorBanner && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 text-[12px] font-bold text-[#BE123C]"
+              >
+                <div className="flex items-center gap-2">
+                  <Lock className="h-4 w-4 shrink-0 text-[#E11D48]" />
+                  <span>{blueprintErrorBanner}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBlueprintErrorBanner(null)}
+                  className="shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold hover:bg-[#FFE4E6]"
+                >
+                  إغلاق
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {/* MAIN 2-COLUMN BODY (65% Right Main / 35% Left Action) */}
@@ -706,6 +1056,79 @@ export const LeadDetailPage: React.FC = () => {
                   </span>
                 </div>
               </div>
+
+              {/* Lead Status (الحالة - Dropdown directly editable by default unless locked by an active custom Blueprint) */}
+              {getFieldAccess('leads', 'status') !== 'hidden' && (
+                <div>
+                  <label className="flex items-center justify-between text-[11px] font-semibold text-[#64748B] mb-1">
+                    <span className="inline-flex items-center gap-1">
+                      <span>الحالة (Lead Status)</span>
+                      {(getFieldAccess('leads', 'status') === 'read_only' ||
+                        isLockedByCustomBlueprint) && (
+                        <Lock className="h-3 w-3 text-[#D97706]" />
+                      )}
+                    </span>
+                    {isLockedByCustomBlueprint ? (
+                      <span className="text-[10px] font-bold text-[#2563EB]">
+                        مقفل بـ Blueprint نشط
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-[#059669]">
+                        تغيير مباشر
+                      </span>
+                    )}
+                  </label>
+                  <div className="flex items-center gap-2 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 h-10 focus-within:border-[#2563EB] focus-within:bg-[#FFFFFF]">
+                    {isLockedByCustomBlueprint && activeLeadBlueprint ? (
+                      <select
+                        aria-label="حقل الحالة"
+                        value={currentBlueprintStage?.id ?? ''}
+                        disabled={!canUpdateLead || getFieldAccess('leads', 'status') === 'read_only'}
+                        onChange={(e) => {
+                          const target = activeBlueprintStages.find((s) => s.id === e.target.value);
+                          if (target) {
+                            handleRequestBlueprintTransition(target);
+                          }
+                        }}
+                        className="flex-1 bg-transparent text-[13px] font-bold text-[#0F172A] focus:outline-none disabled:opacity-65 cursor-pointer"
+                      >
+                        {activeBlueprintStages.map((st) => {
+                          const isCurrent = st.id === currentBlueprintStage?.id;
+                          const isOut = outgoingBlueprintTransitions.some(
+                            (t) => t.toStageId === st.id
+                          );
+                          return (
+                            <option key={st.id} value={st.id}>
+                              {st.title}{' '}
+                              {isCurrent
+                                ? '(المرحلة الحالية)'
+                                : isOut
+                                ? '← (انتقال مصرح)'
+                                : '🔒 (يتطلب انتقال البلوبرينت)'}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    ) : (
+                      <select
+                        aria-label="حقل الحالة"
+                        value={lead.status}
+                        disabled={
+                          !canUpdateLead || getFieldAccess('leads', 'status') === 'read_only'
+                        }
+                        onChange={(e) => handleFieldSave({ status: e.target.value as LeadStatus })}
+                        className="flex-1 bg-transparent text-[13px] font-bold text-[#0F172A] focus:outline-none disabled:opacity-65 cursor-pointer"
+                      >
+                        {LEAD_STAGES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* City / Country */}
               <div>
@@ -846,152 +1269,181 @@ export const LeadDetailPage: React.FC = () => {
             </div>
           </section>
 
-          {/* Card 2: Touchpoints Subform Table */}
+          {/* Card 2: Touchpoints & Email Timeline Tabs */}
           <section className="card-surface rounded-lg bg-[#FFFFFF] overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-md border border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('touchpoints')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'touchpoints'
+                      ? 'bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
                   <Tag className="h-4 w-4" />
-                </span>
-                <div>
-                  <h2 className="text-[15px] font-bold text-[#0F172A]">
-                    نقاط الدخول وسجل الحملات الإعلانية
-                  </h2>
-                  <p className="text-[11px] text-[#64748B]">
-                    Multi-Touch Attribution Matrix · {leadTouchpoints.length} نقاط دخول
-                  </p>
-                </div>
+                  <span>نقاط الدخول والحملات ({leadTouchpoints.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('email')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'email'
+                      ? 'bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Mail className="h-4 w-4" />
+                  <span>البريد الإلكتروني ({emailMessages.length})</span>
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setTpFormOpen((prev) => !prev)}
-                className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[12px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>تسجيل دخول جديد</span>
-              </button>
+              {activeTimelineTab === 'touchpoints' && (
+                <button
+                  type="button"
+                  onClick={() => setTpFormOpen((prev) => !prev)}
+                  className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[12px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>تسجيل دخول جديد</span>
+                </button>
+              )}
             </div>
 
-            {tpFormOpen && (
-              <form
-                onSubmit={handleAddTouchpoint}
-                className="border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-2.5"
-              >
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-                  <select
-                    value={tpChannel}
-                    onChange={(e) => setTpChannel(e.target.value as TouchpointChannel)}
-                    className="input-control h-8 px-2 text-[12px]"
-                  >
-                    {TOUCHPOINT_CHANNELS.map((ch) => (
-                      <option key={ch} value={ch}>
-                        {ch}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={tpCampaign}
-                    onChange={(e) => setTpCampaign(e.target.value)}
-                    placeholder="اسم الحملة الإعلانية"
-                    className="input-control h-8 px-2.5 text-[12px]"
-                  />
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={tpAdId}
-                    onChange={(e) => setTpAdId(e.target.value)}
-                    placeholder="Ad ID (ad_89214)"
-                    className="input-control h-8 px-2.5 text-[12px] tabular-nums"
-                  />
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={tpUtmSource}
-                    onChange={(e) => setTpUtmSource(e.target.value)}
-                    placeholder="مصدر UTM (meta_lead_ad)"
-                    className="input-control h-8 px-2.5 text-[12px]"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={tpSummary}
-                    onChange={(e) => setTpSummary(e.target.value)}
-                    placeholder="ملخص التفاعل أو رابط الصفحة..."
-                    className="input-control h-8 flex-1 min-w-[200px] px-2.5 text-[12px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setTpFormOpen(false)}
-                    className="h-8 rounded border border-[#CBD5E1] bg-[#FFFFFF] px-3 text-[12px] font-medium text-[#475569]"
-                  >
-                    إلغاء
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!tpCampaign.trim() && !tpSummary.trim()}
-                    className="h-8 rounded bg-[#2563EB] px-3 text-[12px] font-semibold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
-                  >
-                    حفظ نقطة الدخول
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {leadTouchpoints.length === 0 ? (
-              <div className="p-6 text-center text-[13px] text-[#64748B]">
-                لا توجد نقاط دخول مسجلة بعد لهذا العميل.
+            {activeTimelineTab === 'email' ? (
+              <div className="p-4">
+                <EntityEmailTimelineTab
+                  orgId={currentOrgId}
+                  leadUid={lead.unique_id}
+                  leadId={lead.id}
+                  customerName={lead.fullName}
+                  customerEmail={lead.email}
+                />
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-right text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[12px] font-semibold text-[#64748B]">
-                      <th className="px-4 py-2.5 whitespace-nowrap">التاريخ والوقت</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">القناة</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">اسم الحملة الإعلانية</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">معرف الإعلان (Ad ID)</th>
-                      <th className="px-4 py-2.5 whitespace-nowrap">مصدر UTM</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0]">
-                    {leadTouchpoints.map((tp) => {
-                      const badgeCls =
-                        TOUCHPOINT_BADGE_STYLE[tp.channel] ??
-                        'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]';
-                      return (
-                        <tr key={tp.id} className="hover:bg-[#F8FAFC]">
-                          <td className="px-4 py-3 whitespace-nowrap text-[#475569] tabular-nums">
-                            {tp.occurredAt}
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}
-                            >
-                              <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                              <span>{tp.channel}</span>
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 font-semibold text-[#0F172A]">
-                            {tp.campaign || tp.summary}
-                          </td>
-                          <td
-                            className="px-3 py-3 font-mono text-[12px] text-[#64748B] tabular-nums"
-                            dir="ltr"
-                          >
-                            {tp.adId || '—'}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-[12px] text-[#64748B]" dir="ltr">
-                            {tp.utmSource || 'direct'}
-                          </td>
+              <>
+                {tpFormOpen && (
+                  <form
+                    onSubmit={handleAddTouchpoint}
+                    className="border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+                      <select
+                        value={tpChannel}
+                        onChange={(e) => setTpChannel(e.target.value as TouchpointChannel)}
+                        className="input-control h-8 px-2 text-[12px]"
+                      >
+                        {TOUCHPOINT_CHANNELS.map((ch) => (
+                          <option key={ch} value={ch}>
+                            {ch}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={tpCampaign}
+                        onChange={(e) => setTpCampaign(e.target.value)}
+                        placeholder="اسم الحملة الإعلانية"
+                        className="input-control h-8 px-2.5 text-[12px]"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={tpAdId}
+                        onChange={(e) => setTpAdId(e.target.value)}
+                        placeholder="Ad ID (ad_89214)"
+                        className="input-control h-8 px-2.5 text-[12px] tabular-nums"
+                      />
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={tpUtmSource}
+                        onChange={(e) => setTpUtmSource(e.target.value)}
+                        placeholder="مصدر UTM (meta_lead_ad)"
+                        className="input-control h-8 px-2.5 text-[12px]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={tpSummary}
+                        onChange={(e) => setTpSummary(e.target.value)}
+                        placeholder="ملخص التفاعل أو رابط الصفحة..."
+                        className="input-control h-8 flex-1 min-w-[200px] px-2.5 text-[12px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setTpFormOpen(false)}
+                        className="h-8 rounded border border-[#CBD5E1] bg-[#FFFFFF] px-3 text-[12px] font-medium text-[#475569]"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!tpCampaign.trim() && !tpSummary.trim()}
+                        className="h-8 rounded bg-[#2563EB] px-3 text-[12px] font-semibold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
+                      >
+                        حفظ نقطة الدخول
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {leadTouchpoints.length === 0 ? (
+                  <div className="p-6 text-center text-[13px] text-[#64748B]">
+                    لا توجد نقاط دخول مسجلة بعد لهذا العميل.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-right text-[13px]">
+                      <thead>
+                        <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[12px] font-semibold text-[#64748B]">
+                          <th className="px-4 py-2.5 whitespace-nowrap">التاريخ والوقت</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">القناة</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">اسم الحملة الإعلانية</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">معرف الإعلان (Ad ID)</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap">مصدر UTM</th>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {leadTouchpoints.map((tp) => {
+                          const badgeCls =
+                            TOUCHPOINT_BADGE_STYLE[tp.channel] ??
+                            'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]';
+                          return (
+                            <tr key={tp.id} className="hover:bg-[#F8FAFC]">
+                              <td className="px-4 py-3 whitespace-nowrap text-[#475569] tabular-nums">
+                                {tp.occurredAt}
+                              </td>
+                              <td className="px-3 py-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}
+                                >
+                                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                                  <span>{tp.channel}</span>
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 font-semibold text-[#0F172A]">
+                                {tp.campaign || tp.summary}
+                              </td>
+                              <td
+                                className="px-3 py-3 font-mono text-[12px] text-[#64748B] tabular-nums"
+                                dir="ltr"
+                              >
+                                {tp.adId || '—'}
+                              </td>
+                              <td className="px-4 py-3 font-mono text-[12px] text-[#64748B]" dir="ltr">
+                                {tp.utmSource || 'direct'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
             )}
           </section>
         </div>
@@ -1136,119 +1588,274 @@ export const LeadDetailPage: React.FC = () => {
             </div>
           </section>
 
-          {/* BOTTOM CARD: Direct WhatsApp / Meta Chat */}
+          {/* BOTTOM CARD: Unified Omnichannel Conversation (WhatsApp / Meta / Email) */}
           <section className="card-surface rounded-lg bg-[#FFFFFF] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#10B981] shrink-0" />
+                <span
+                  className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+                    chatChannel === 'email' ? 'bg-[#2563EB]' : 'bg-[#10B981]'
+                  }`}
+                />
                 <h2 className="text-[13px] font-bold text-[#0F172A] truncate">
-                  محادثة واتساب/ميتا المباشرة
+                  {chatChannel === 'email'
+                    ? 'سجل رسائل البريد الإلكتروني (IMAP/SMTP)'
+                    : 'المحادثة المباشرة الموحدة'}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => openInboxForLead(lead.id)}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] shrink-0"
-              >
-                <span>المحادثة الكاملة</span>
-                <ExternalLink className="h-3 w-3" />
-              </button>
-            </div>
-
-            {/* Conversation Stream */}
-            <div className="max-h-[340px] min-h-[210px] overflow-y-auto p-3.5 space-y-3 bg-[#F8FAFC]/60">
-              {leadMessages.length === 0 ? (
-                <div className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-3.5 text-[12px] text-[#475569]">
-                  {lead.lastMessageSnippet ||
-                    'لا توجد رسائل مسجلة بعد — أرسل ردك الأول من الأسفل أو اختر أحد قوالب "/".'}
-                </div>
-              ) : (
-                [...leadMessages].reverse().map((msg) => {
-                  const outbound = msg.direction === 'outbound';
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${outbound ? 'items-start' : 'items-end'}`}
-                    >
-                      <div
-                        className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-[12px] leading-relaxed ${
-                          outbound
-                            ? 'bg-[#2563EB] text-[#FFFFFF]'
-                            : 'border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A]'
-                        }`}
-                      >
-                        <p>{msg.body}</p>
-                      </div>
-                      <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#64748B] tabular-nums">
-                        {outbound && <CheckCheck className="h-3 w-3 text-[#2563EB]" />}
-                        <span>{msg.timestampLabel}</span>
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Quick Reply Chips + Composer */}
-            <div className="border-t border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2">
-              {showSlashPalette && (
-                <div className="flyout-surface rounded-md p-1.5 space-y-1">
-                  {activeQuickReplies.map((qr) => (
-                    <button
-                      key={qr.command}
-                      type="button"
-                      onClick={() => setChatText(qr.template)}
-                      className="flex w-full items-center justify-between rounded px-2 py-1 text-right text-[11px] hover:bg-[#EFF6FF]"
-                    >
-                      <span className="font-bold text-[#2563EB]">{qr.command}</span>
-                      <span className="text-[#475569]">{qr.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeQuickReplies.map((qr) => (
-                  <button
-                    key={qr.command}
-                    type="button"
-                    onClick={() => setChatText(qr.template)}
-                    className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
-                  >
-                    {qr.command}
-                  </button>
-                ))}
-              </div>
-
-              <form onSubmit={handleSendChat} className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <select
                   value={chatChannel}
                   onChange={(e) => setChatChannel(e.target.value as InboxMessage['channel'])}
-                  aria-label="قناة الرد المباشر"
-                  className="input-control h-9 px-2 text-[11px] shrink-0"
+                  aria-label="قناة المحادثة الموحدة"
+                  className="h-7 rounded-md border border-[#E2E8F0] bg-[#FFFFFF] px-2 text-[11px] font-semibold text-[#334155]"
                 >
                   <option value="whatsapp">واتساب</option>
                   <option value="instagram">إنستغرام</option>
                   <option value="messenger">ماسنجر</option>
+                  <option value="email">بريد</option>
                 </select>
-                <input
-                  type="text"
-                  value={chatText}
-                  onChange={(e) => setChatText(e.target.value)}
-                  placeholder="اكتب رداً سريعاً ومباشراً عبر واتساب..."
-                  aria-label="اكتب رداً سريعاً"
-                  className="input-control h-9 flex-1 min-w-0 px-3 text-[12px]"
-                />
                 <button
-                  type="submit"
-                  disabled={!chatText.trim()}
-                  aria-label="إرسال الرد"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-[#059669] text-[#FFFFFF] hover:bg-[#047857] disabled:opacity-50 shrink-0"
+                  type="button"
+                  onClick={() => openInboxForLead(lead.id)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] shrink-0"
                 >
-                  <Send className="h-4 w-4" />
+                  <span>المحادثة الكاملة</span>
+                  <ExternalLink className="h-3 w-3" />
                 </button>
-              </form>
+              </div>
             </div>
+
+            {chatChannel === 'email' ? (
+              <>
+                {/* Email Messages Stream */}
+                <div className="max-h-[340px] min-h-[210px] overflow-y-auto p-3.5 space-y-2.5 bg-[#F8FAFC]/60">
+                  {emailMessages.length === 0 ? (
+                    <div className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-3.5 text-[12px] text-[#475569]">
+                      لا توجد رسائل بريد إلكتروني مسجلة بعد — استخدم نموذج الإرسال بالأسفل لإرسال رسالة عبر SMTP.
+                    </div>
+                  ) : (
+                    emailMessages.map((em) => {
+                      const isOutbound = em.direction === 'outbound';
+                      return (
+                        <div
+                          key={em.id}
+                          className={`rounded-xl border p-3 text-[12px] space-y-1.5 ${
+                            isOutbound
+                              ? 'border-[#BFDBFE] bg-[#EFF6FF]/60'
+                              : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                isOutbound
+                                  ? 'bg-[#2563EB] text-[#FFFFFF]'
+                                  : 'bg-[#F1F5F9] text-[#334155]'
+                              }`}
+                            >
+                              {isOutbound ? 'صادر (SMTP)' : 'وارد (IMAP)'}
+                            </span>
+                            <span className="text-[10px] text-[#64748B] tabular-nums" dir="ltr">
+                              {new Date(em.created_at).toLocaleString('ar-SA', {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <p className="font-bold text-[#0F172A]">{em.subject}</p>
+                          <p className="text-[11px] text-[#64748B]">
+                            <span>من: </span>
+                            <span className="font-mono" dir="ltr">
+                              {em.from_email}
+                            </span>
+                            {' • '}
+                            <span>إلى: </span>
+                            <span className="font-mono" dir="ltr">
+                              {em.to_email}
+                            </span>
+                          </p>
+                          <p className="text-[#334155] whitespace-pre-line leading-relaxed border-t border-[#E2E8F0]/70 pt-1.5">
+                            {em.body_text}
+                          </p>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Email Send Form (إلى، الموضوع، النص) */}
+                <form
+                  onSubmit={handleSendWidgetEmail}
+                  className="border-t border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2"
+                >
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#475569] mb-0.5">
+                      إلى (البريد الإلكتروني)
+                    </label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      required
+                      value={emailTo}
+                      onChange={(e) => setEmailTo(e.target.value)}
+                      placeholder="client@company.sa"
+                      aria-label="إلى"
+                      className="input-control h-8 w-full px-2.5 text-[12px] font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#475569] mb-0.5">
+                      الموضوع
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={emailSubject}
+                      onChange={(e) => setEmailSubject(e.target.value)}
+                      placeholder="موضوع الرسالة..."
+                      aria-label="الموضوع"
+                      className="input-control h-8 w-full px-2.5 text-[12px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#475569] mb-0.5">
+                      النص
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={emailBody}
+                      onChange={(e) => setEmailBody(e.target.value)}
+                      placeholder="اكتب نص رسالة البريد الإلكتروني..."
+                      aria-label="النص"
+                      className="input-control w-full p-2 text-[12px] leading-relaxed"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <select
+                      value={chatChannel}
+                      onChange={(e) => setChatChannel(e.target.value as InboxMessage['channel'])}
+                      aria-label="قناة الرد المباشر"
+                      className="input-control h-8 px-2 text-[11px] shrink-0"
+                    >
+                      <option value="whatsapp">واتساب</option>
+                      <option value="instagram">إنستغرام</option>
+                      <option value="messenger">ماسنجر</option>
+                      <option value="email">بريد</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={emailSending || !emailTo.trim() || !emailSubject.trim() || !emailBody.trim()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2563EB] px-3 text-[12px] font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{emailSending ? 'جاري الإرسال...' : 'إرسال البريد'}</span>
+                    </button>
+                  </div>
+                </form>
+              </>
+            ) : (
+              <>
+                {/* Conversation Stream */}
+                <div className="max-h-[340px] min-h-[210px] overflow-y-auto p-3.5 space-y-3 bg-[#F8FAFC]/60">
+                  {leadMessages.length === 0 ? (
+                    <div className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-3.5 text-[12px] text-[#475569]">
+                      {lead.lastMessageSnippet ||
+                        'لا توجد رسائل مسجلة بعد — أرسل ردك الأول من الأسفل أو اختر أحد قوالب "/".'}
+                    </div>
+                  ) : (
+                    [...leadMessages].reverse().map((msg) => {
+                      const outbound = msg.direction === 'outbound';
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex flex-col ${outbound ? 'items-start' : 'items-end'}`}
+                        >
+                          <div
+                            className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-[12px] leading-relaxed ${
+                              outbound
+                                ? 'bg-[#2563EB] text-[#FFFFFF]'
+                                : 'border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A]'
+                            }`}
+                          >
+                            <p>{msg.body}</p>
+                          </div>
+                          <span className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#64748B] tabular-nums">
+                            {outbound && <CheckCheck className="h-3 w-3 text-[#2563EB]" />}
+                            <span>{msg.timestampLabel}</span>
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Quick Reply Chips + Composer */}
+                <div className="border-t border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2">
+                  {showSlashPalette && (
+                    <div className="flyout-surface rounded-md p-1.5 space-y-1">
+                      {activeQuickReplies.map((qr) => (
+                        <button
+                          key={qr.command}
+                          type="button"
+                          onClick={() => setChatText(qr.template)}
+                          className="flex w-full items-center justify-between rounded px-2 py-1 text-right text-[11px] hover:bg-[#EFF6FF]"
+                        >
+                          <span className="font-bold text-[#2563EB]">{qr.command}</span>
+                          <span className="text-[#475569]">{qr.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeQuickReplies.map((qr) => (
+                      <button
+                        key={qr.command}
+                        type="button"
+                        onClick={() => setChatText(qr.template)}
+                        className="rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+                      >
+                        {qr.command}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleSendChat} className="flex items-center gap-2">
+                    <select
+                      value={chatChannel}
+                      onChange={(e) => setChatChannel(e.target.value as InboxMessage['channel'])}
+                      aria-label="قناة الرد المباشر"
+                      className="input-control h-9 px-2 text-[11px] shrink-0"
+                    >
+                      <option value="whatsapp">واتساب</option>
+                      <option value="instagram">إنستغرام</option>
+                      <option value="messenger">ماسنجر</option>
+                      <option value="email">بريد</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={chatText}
+                      onChange={(e) => setChatText(e.target.value)}
+                      placeholder="اكتب رداً سريعاً ومباشراً عبر واتساب..."
+                      aria-label="اكتب رداً سريعاً"
+                      className="input-control h-9 flex-1 min-w-0 px-3 text-[12px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!chatText.trim()}
+                      aria-label="إرسال الرد"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-[#059669] text-[#FFFFFF] hover:bg-[#047857] disabled:opacity-50 shrink-0"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  </form>
+                </div>
+              </>
+            )}
           </section>
         </div>
       </div>
@@ -1263,6 +1870,48 @@ export const LeadDetailPage: React.FC = () => {
               ? `تم تحويل العميل (${convertedLead.unique_id}) إلى جهة اتصال وحساب وصفقة جديدة مع ترحيل كافة نقاط التماس.`
               : `تم تحويل العميل (${convertedLead.unique_id}) إلى جهة اتصال مع ترحيل كافة نقاط التماس.`
           );
+        }}
+      />
+
+      {/* Active Blueprint Governance Gate Modal (During Requirements) */}
+      <LeadBlueprintTransitionModal
+        open={Boolean(pendingTransitionGate)}
+        lead={lead}
+        blueprint={activeLeadBlueprint}
+        transition={pendingTransitionGate?.transition ?? null}
+        fromStage={pendingTransitionGate?.fromStage ?? null}
+        toStage={pendingTransitionGate?.toStage ?? null}
+        onClose={() => setPendingTransitionGate(null)}
+        onConfirmTransition={({ fieldValues, notes, checklistCompleted }) => {
+          if (!pendingTransitionGate) return;
+          const basePatch = mapBlueprintStageToLeadPatch(lead, pendingTransitionGate.toStage);
+          const mergedCustomValues = {
+            ...(lead.customValues ?? {}),
+            ...(basePatch.customValues ?? {}),
+            ...fieldValues,
+          };
+          handleFieldSave({
+            ...basePatch,
+            customValues: mergedCustomValues,
+          });
+          const summaryParts = [
+            `تنفيذ انتقال: ${pendingTransitionGate.transition.name} (${pendingTransitionGate.fromStage.title} ← ${pendingTransitionGate.toStage.title})`,
+            notes ? `ملاحظة: ${notes}` : '',
+            checklistCompleted.length > 0 ? `بنود التحقق: ${checklistCompleted.join(' ، ')}` : '',
+          ].filter(Boolean);
+          void addLeadTouchpoint(lead.id, {
+            channel: 'موقع ويب',
+            eventType: `انتقال بلوبرينت: ${pendingTransitionGate.transition.name}`,
+            campaign: activeLeadBlueprint?.name || 'مسار البلوبرينت',
+            summary: summaryParts.join(' — '),
+          });
+          if (pendingTransitionGate.toStage.category === 'won' && !lead.converted) {
+            setConvertOpen(true);
+          }
+          setToastBanner(
+            `تم استيفاء شروط البلوبرينت وتنفيذ "${pendingTransitionGate.transition.name}" إلى مرحلة "${pendingTransitionGate.toStage.title}".`
+          );
+          setPendingTransitionGate(null);
         }}
       />
     </div>

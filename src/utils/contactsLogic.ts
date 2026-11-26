@@ -31,14 +31,26 @@ export type ContactQuickFilterKey =
 export type ContactSortKey = 'recent' | 'deals_value' | 'name' | 'status';
 
 export type ContactRuleField =
+  | 'channel'
+  | 'touchpoints_count'
+  | 'campaign_name'
+  | 'ad_id'
+  | 'utm_source'
   | 'city'
   | 'primarySource'
   | 'accountName'
   | 'phone'
   | 'email'
-  | 'notes';
+  | 'notes'
+  | (string & {});
 
-export type ContactRuleOperator = 'contains' | 'equals';
+export type ContactRuleOperator =
+  | 'contains'
+  | 'equals'
+  | 'not_equals'
+  | 'greater_than'
+  | 'less_than'
+  | 'empty';
 
 export interface ContactDockedFilterRule {
   id: string;
@@ -231,15 +243,42 @@ export function hasActiveContactDockedFilter(filter: ContactDockedFilterCriteria
     filter.dealFilter !== 'all' ||
     filter.tags.length > 0 ||
     filter.ownerName !== 'all' ||
-    filter.rules.some((r) => r.value.trim().length > 0)
+    filter.rules.some((r) => r.operator === 'empty' || r.value.trim().length > 0)
   );
 }
 
 function evaluateDynamicContactRule(contact: Contact, rule: ContactDockedFilterRule): boolean {
   const rawVal = rule.value.trim().toLowerCase();
-  if (!rawVal) return true;
-  const fieldVal = String(contact[rule.field] ?? '').toLowerCase();
-  if (rule.operator === 'equals') return fieldVal === rawVal;
+  if (rule.operator !== 'empty' && !rawVal) return true;
+
+  const recordMap = contact as unknown as Record<string, unknown>;
+
+  if (rule.field === 'touchpoints_count') {
+    const numVal = Number(recordMap.touchpointsCount ?? (contact.primarySource ? 2 : 1));
+    if (rule.operator === 'empty') return numVal === 0;
+    const targetNum = Number(rawVal);
+    if (!Number.isFinite(targetNum)) return true;
+    if (rule.operator === 'greater_than') return numVal >= targetNum;
+    if (rule.operator === 'less_than') return numVal <= targetNum;
+    if (rule.operator === 'not_equals') return numVal !== targetNum;
+    return numVal === targetNum;
+  }
+
+  const resolvedRaw =
+    rule.field === 'channel'
+      ? `${contact.channel ?? ''} ${contact.channel ? CHANNEL_LABELS[contact.channel] : ''}`
+      : rule.field === 'campaign_name'
+        ? recordMap.campaign ?? contact.primarySource ?? ''
+        : rule.field === 'ad_id'
+          ? recordMap.adId ?? ''
+          : rule.field === 'utm_source'
+            ? recordMap.utmSource ?? contact.primarySource ?? contact.channel ?? ''
+            : recordMap[rule.field] ?? contact.customValues?.[rule.field] ?? '';
+
+  const fieldVal = String(resolvedRaw ?? '').toLowerCase();
+  if (rule.operator === 'empty') return fieldVal.trim().length === 0;
+  if (rule.operator === 'equals') return fieldVal === rawVal || fieldVal.includes(rawVal);
+  if (rule.operator === 'not_equals') return fieldVal !== rawVal;
   return fieldVal.includes(rawVal);
 }
 
@@ -326,7 +365,7 @@ export function filterContacts(
     }
 
     for (const rule of dockedFilter.rules) {
-      if (rule.value.trim()) {
+      if (rule.operator === 'empty' || rule.value.trim()) {
         checks.push(evaluateDynamicContactRule(contact, rule));
       }
     }

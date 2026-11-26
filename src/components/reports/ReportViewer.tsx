@@ -50,6 +50,7 @@ import type {
 } from '../../types/reports';
 import { executeReport, resolveFieldValue } from '../../lib/reports/query-engine';
 import { MODULE_METADATA_CATALOG } from './ReportWizard';
+import { useCrm } from '../../context/CrmContext';
 
 export interface PinnedDashboardWidgetConfig {
   id: string;
@@ -132,6 +133,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
   onOpenWhatsAppChat,
   onPinToDashboard,
 }) => {
+  const { customFields } = useCrm();
   const [refreshCounter, setRefreshCounter] = useState<number>(0);
   const [showChart, setShowChart] = useState<boolean>(
     report.chartConfig?.enabled ?? true
@@ -182,17 +184,53 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
       const modMeta = MODULE_METADATA_CATALOG[modPart as ModuleName];
       const fieldMeta = modMeta?.fields.find((f) => f.name === fieldPart);
       if (fieldMeta) return `${fieldMeta.label} (${modMeta.label.split(' ')[0]})`;
+      const foundRelCustom = (customFields || []).find(
+        (cf) =>
+          cf.module === modPart &&
+          (cf.fieldKey === fieldPart || `custom_${cf.fieldKey}` === fieldPart)
+      );
+      if (foundRelCustom && modMeta) {
+        return `${foundRelCustom.label} (${modMeta.label.split(' ')[0]})`;
+      }
     }
 
     const primaryMeta = MODULE_METADATA_CATALOG[report.primaryModule];
     const foundPrimary = primaryMeta?.fields.find((f) => f.name === colKey);
     if (foundPrimary) return foundPrimary.label;
 
+    const foundCustom = (customFields || []).find(
+      (cf) => cf.fieldKey === colKey || `custom_${cf.fieldKey}` === colKey
+    );
+    if (foundCustom) return foundCustom.label;
+
     for (const modConfig of Object.values(MODULE_METADATA_CATALOG)) {
       const f = modConfig.fields.find((item) => item.name === colKey);
       if (f) return f.label;
     }
     return colKey;
+  };
+
+  const getYAxisMetricArabicLabel = (metricKey?: string): string => {
+    if (!metricKey || metricKey === 'count' || metricKey.startsWith('count_')) {
+      return 'عدد السجلات';
+    }
+    const matchedAgg = report.aggregations?.find(
+      (a) => `${a.fn}_${a.field}` === metricKey || a.field === metricKey
+    );
+    if (matchedAgg) return matchedAgg.label;
+    if (metricKey.includes('_')) {
+      const [fn, ...rest] = metricKey.split('_');
+      const fieldName = rest.join('_');
+      const fnArabic: Record<string, string> = {
+        sum: 'مجموع',
+        avg: 'متوسط',
+        min: 'أدنى',
+        max: 'أعلى',
+        count: 'عدد',
+      };
+      return `${fnArabic[fn] || fn} ${getColumnArabicLabel(fieldName)}`;
+    }
+    return getColumnArabicLabel(metricKey);
   };
 
   // Filter rows by local quick search inside the report viewer
@@ -283,7 +321,10 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
   const renderSummaryGroupNode = (node: SummaryGroupNode): React.ReactNode => {
     const isCollapsed = Boolean(collapsedGroups[node.groupKey]);
     const subtotalEntries = Object.entries(node.subtotals).filter(
-      ([k]) => !k.startsWith('sum_') && !k.startsWith('avg_') && !k.startsWith('min_') && !k.startsWith('max_') && k !== 'count'
+      ([k]) =>
+        !/^(sum|avg|min|max|count)_/i.test(k) &&
+        k !== 'count' &&
+        k !== 'عدد السجلات'
     );
 
     return (
@@ -571,7 +612,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                   </h2>
                   <p className="text-[11px] text-[#64748B]">
                     المحور الأفقي: {getColumnArabicLabel(report.chartConfig.xAxisField)} • المقياس:{' '}
-                    {report.chartConfig.yAxisMetric}
+                    {getYAxisMetricArabicLabel(report.chartConfig.yAxisMetric)}
                   </p>
                 </div>
               </div>
@@ -602,6 +643,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                     {activeChartType === 'line' ? (
                       <LineChart
                         data={chartData}
+                        margin={{ top: 24, right: 24, left: 10, bottom: 10 }}
                         onClick={(state: any) => {
                           const label = state?.activeLabel;
                           if (label) handleOpenDrillDownForChartKey(String(label));
@@ -615,11 +657,26 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                         <Line
                           type="monotone"
                           dataKey="value"
-                          name={report.name}
+                          name={getYAxisMetricArabicLabel(report.chartConfig.yAxisMetric)}
                           stroke="#2563EB"
                           strokeWidth={3}
                           activeDot={{ r: 7 }}
-                        />
+                        >
+                          {report.chartConfig.showLabels && (
+                            <LabelList
+                              dataKey="value"
+                              position="top"
+                              fill="#0F172A"
+                              fontSize={11}
+                              fontWeight={700}
+                              formatter={(val: any) =>
+                                typeof val === 'number'
+                                  ? val.toLocaleString('en-US')
+                                  : val
+                              }
+                            />
+                          )}
+                        </Line>
                       </LineChart>
                     ) : activeChartType === 'pie' || activeChartType === 'donut' ? (
                       <PieChart>
@@ -681,6 +738,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                       <BarChart
                         data={chartData}
                         layout={activeChartType === 'bar' ? 'vertical' : 'horizontal'}
+                        margin={{ top: 24, right: 32, left: 10, bottom: 10 }}
                         onClick={(state: any) => {
                           const label = state?.activeLabel;
                           if (label) handleOpenDrillDownForChartKey(String(label));
@@ -706,7 +764,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                         <Tooltip />
                         <Bar
                           dataKey="value"
-                          name="القيمة"
+                          name={getYAxisMetricArabicLabel(report.chartConfig.yAxisMetric)}
                           radius={[6, 6, 0, 0]}
                           onClick={(barData: any) => {
                             if (barData?.label) {
@@ -714,6 +772,20 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                             }
                           }}
                         >
+                          {report.chartConfig.showLabels && (
+                            <LabelList
+                              dataKey="value"
+                              position={activeChartType === 'bar' ? 'right' : 'top'}
+                              fill="#0F172A"
+                              fontSize={11}
+                              fontWeight={800}
+                              formatter={(val: any) =>
+                                typeof val === 'number'
+                                  ? val.toLocaleString('en-US')
+                                  : val
+                              }
+                            />
+                          )}
                           {chartData.map((pt, index) => (
                             <Cell
                               key={pt.key}
@@ -1086,10 +1158,7 @@ export const ReportViewer: React.FC<ReportViewerProps> = ({
                           {Object.entries(executionResult.grandTotals)
                             .filter(
                               ([k]) =>
-                                !k.startsWith('sum_') &&
-                                !k.startsWith('avg_') &&
-                                !k.startsWith('min_') &&
-                                !k.startsWith('max_') &&
+                                !/^(sum|avg|min|max|count)_/i.test(k) &&
                                 k !== 'count'
                             )
                             .map(([label, val]) => (

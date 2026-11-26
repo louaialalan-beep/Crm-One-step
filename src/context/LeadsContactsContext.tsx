@@ -23,7 +23,11 @@ import type {
 } from '../types/crm';
 import { generateLeadUniqueId } from '../utils/formatters';
 import type { ParsedCsvContactDraft } from '../utils/contactsLogic';
-import type { ParsedCsvLeadDraft } from '../utils/leadsLogic';
+import {
+  normalizeEmail,
+  normalizePhone,
+  type ParsedCsvLeadDraft,
+} from '../utils/leadsLogic';
 import { PREVIEW_OWNER_ID, stripUndefined, useAuth } from './AuthContext';
 import { useSetup } from './SetupContext';
 import { leadsService } from '../services/leadsService';
@@ -31,6 +35,7 @@ import { contactsService } from '../services/contactsService';
 import { accountsService } from '../services/accountsService';
 
 export interface CreateLeadInput {
+  unique_id?: string;
   fullName: string;
   company?: string;
   jobTitle?: string;
@@ -110,6 +115,42 @@ export interface CreateAccountInput {
   leadUniqueId?: string;
 }
 
+export type ImportActionMode = 'add_only' | 'update_only' | 'upsert';
+export type ImportMatchBy = 'none' | 'email' | 'phone' | 'rwq_id';
+
+export interface ImportWizardOptions {
+  actionMode: ImportActionMode;
+  matchBy: ImportMatchBy;
+}
+
+export interface ImportWizardResult {
+  addedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  orgId: string;
+}
+
+export interface CsvImportResult {
+  importedCount: number;
+  skippedDuplicatesCount: number;
+  addedCount?: number;
+  updatedCount?: number;
+  skippedCount?: number;
+  orgId: string;
+}
+
+export interface WizardLeadRowInput extends ParsedCsvLeadDraft {
+  unique_id?: string;
+  customValues?: Record<string, string | number | boolean>;
+  campaign?: string;
+  adId?: string;
+}
+
+export interface WizardContactRowInput extends ParsedCsvContactDraft {
+  leadUniqueId?: string;
+  customValues?: Record<string, string | number | boolean>;
+}
+
 export interface LeadsContactsContextValue {
   leads: Lead[];
   contacts: Contact[];
@@ -117,7 +158,11 @@ export interface LeadsContactsContextValue {
   touchpoints: Touchpoint[];
 
   createLead: (input: CreateLeadInput) => Promise<Lead>;
-  importLeadsBatch: (drafts: ParsedCsvLeadDraft[]) => Promise<number>;
+  importLeadsBatch: (drafts: ParsedCsvLeadDraft[]) => Promise<CsvImportResult>;
+  importLeadsWizard: (
+    rows: WizardLeadRowInput[],
+    options: ImportWizardOptions
+  ) => Promise<ImportWizardResult>;
   updateLeadFields: (leadId: string, patch: Partial<Lead>) => Promise<void>;
   bulkUpdateLeads: (leadIds: string[], patch: Partial<Lead>) => Promise<void>;
   bulkManageTags: (leadIds: string[], mode: 'add' | 'remove', tag: string) => Promise<void>;
@@ -162,6 +207,10 @@ export interface LeadsContactsContextValue {
 
   createContact: (input: CreateContactInput) => Promise<Contact>;
   importContactsBatch: (drafts: ParsedCsvContactDraft[]) => Promise<number>;
+  importContactsWizard: (
+    rows: WizardContactRowInput[],
+    options: ImportWizardOptions
+  ) => Promise<ImportWizardResult>;
   updateContactFields: (contactId: string, patch: Partial<Contact>) => Promise<void>;
   bulkUpdateContacts: (contactIds: string[], patch: Partial<Contact>) => Promise<void>;
   bulkManageContactTags: (contactIds: string[], mode: 'add' | 'remove', tag: string) => Promise<void>;
@@ -221,7 +270,11 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
     async (input: CreateLeadInput): Promise<Lead> => {
       const ownerId = firebaseUser?.uid ?? PREVIEW_OWNER_ID;
       const existingIds = data.leads.map((l) => l.unique_id);
-      const unique_id = generateLeadUniqueId(existingIds);
+      const requestedId = input.unique_id?.trim();
+      const unique_id =
+        requestedId && !existingIds.includes(requestedId)
+          ? requestedId
+          : generateLeadUniqueId(existingIds);
       const ts = Date.now();
       const rnd = Math.floor(Math.random() * 1000);
       const newId = `lead_${ts}_${rnd}`;
@@ -336,45 +389,138 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
   );
 
   const importLeadsBatch = useCallback(
-    async (drafts: ParsedCsvLeadDraft[]): Promise<number> => {
-      if (drafts.length === 0) return 0;
+    async (drafts: ParsedCsvLeadDraft[]): Promise<CsvImportResult> => {
+      if (drafts.length === 0) {
+        return { importedCount: 0, skippedDuplicatesCount: 0, orgId: currentOrgId };
+      }
+
       const ownerId = firebaseUser?.uid ?? PREVIEW_OWNER_ID;
+      // Strict multi-tenant isolation: only inspect records belonging to currentOrgId
+      const orgLeads = data.leads.filter((l) => belongsToCurrentOrg(l.org_id));
       const runningIds = data.leads.map((l) => l.unique_id);
+
+      const seenPhones = new Set<string>();
+      const seenEmails = new Set<string>();
+
+      for (const existing of orgLeads) {
+        const normPhone = normalizePhone(existing.phone);
+        if (normPhone.length >= 7) seenPhones.add(normPhone);
+        const normEmail = normalizeEmail(existing.email);
+        if (normEmail) seenEmails.add(normEmail);
+      }
+
+      const channelToTouchpoint: Record<LeadChannel, TouchpointChannel> = {
+        whatsapp: 'واتساب',
+        instagram: 'إنستغرام',
+        messenger: 'موقع ويب',
+        website: 'موقع ويب',
+        phone: 'مكالمة',
+        referral: 'حدث',
+      };
+
       const createdLeads: Lead[] = [];
+      const createdTouchpoints: Touchpoint[] = [];
+      let skippedDuplicatesCount = 0;
+      const baseTs = Date.now();
 
       drafts.forEach((draft, idx) => {
+        const normPhone = normalizePhone(draft.phone);
+        const normEmail = normalizeEmail(draft.email);
+
+        const isPhoneDup = normPhone.length >= 7 && seenPhones.has(normPhone);
+        const isEmailDup = Boolean(normEmail) && seenEmails.has(normEmail);
+
+        if (isPhoneDup || isEmailDup) {
+          skippedDuplicatesCount += 1;
+          return;
+        }
+
+        if (normPhone.length >= 7) seenPhones.add(normPhone);
+        if (normEmail) seenEmails.add(normEmail);
+
         const unique_id = generateLeadUniqueId(runningIds);
         runningIds.push(unique_id);
-        createdLeads.push({
-          id: `lead_csv_${Date.now()}_${idx}`,
+
+        const leadId = `lead_csv_${baseTs}_${idx}`;
+        const tpId = `tp_csv_${baseTs}_${idx}`;
+
+        const resolvedAiScore =
+          typeof draft.aiScore === 'number' && Number.isFinite(draft.aiScore)
+            ? Math.max(0, Math.min(100, Math.round(draft.aiScore)))
+            : 74;
+
+        const resolvedEstimatedValue =
+          typeof draft.estimatedValue === 'number' && Number.isFinite(draft.estimatedValue)
+            ? Math.max(0, Math.round(draft.estimatedValue))
+            : 0;
+
+        const newLead: Lead = {
+          id: leadId,
           ownerId,
           org_id: currentOrgId,
           unique_id,
-          fullName: draft.fullName,
-          phone: draft.phone,
-          email: draft.email,
-          city: draft.city || 'الرياض، السعودية',
-          source: draft.source || 'استيراد CSV',
+          fullName: draft.fullName.trim(),
+          company: draft.company?.trim() || undefined,
+          jobTitle: draft.jobTitle?.trim() || undefined,
+          phone: draft.phone?.trim() || undefined,
+          email: draft.email?.trim() || undefined,
+          city: draft.city?.trim() || 'الرياض، السعودية',
+          source: draft.source?.trim() || 'استيراد CSV',
           channel: draft.channel,
           status: draft.status,
-          aiScore: 74,
-          estimatedValue: 0,
-          assignedToName: draft.assignedToName,
+          aiScore: resolvedAiScore,
+          estimatedValue: resolvedEstimatedValue,
+          assignedToName: draft.assignedToName?.trim() || currentUser.fullName,
           tags: draft.tags && draft.tags.length > 0 ? draft.tags : ['استيراد_CSV'],
-          notes: draft.notes,
+          notes: draft.notes?.trim() || undefined,
           lastActivityLabel: 'الآن',
-          lastMessageSnippet: draft.notes || 'تم استيراد السجل عبر ملف CSV.',
+          lastMessageSnippet:
+            draft.notes?.trim() ||
+            `تم استيراد العميل (${draft.company ? `${draft.company} · ` : ''}${draft.source || 'CSV'})`,
           awaitingReplyHours: 0,
           converted: false,
+        };
+
+        createdLeads.push(newLead);
+
+        createdTouchpoints.push({
+          id: tpId,
+          ownerId,
+          org_id: currentOrgId,
+          channel: channelToTouchpoint[draft.channel] ?? 'حدث',
+          summary: `استيراد عميل محتمل عبر CSV (${newLead.source || 'CSV'}) — الحالة: ${newLead.status}`.slice(
+            0,
+            300
+          ),
+          relatedEntityType: 'lead',
+          relatedEntityId: leadId,
+          relatedEntityName: newLead.fullName.slice(0, 140),
+          occurredAt: 'الآن',
+          leadId,
+          leadUniqueId: unique_id,
+          eventType: 'استيراد CSV',
         });
       });
+
+      if (createdLeads.length === 0) {
+        return {
+          importedCount: 0,
+          skippedDuplicatesCount,
+          orgId: currentOrgId,
+        };
+      }
 
       if (!firebaseUser) {
         setData((prev) => ({
           ...prev,
           leads: [...createdLeads, ...prev.leads],
+          touchpoints: [...createdTouchpoints, ...prev.touchpoints],
         }));
-        return createdLeads.length;
+        return {
+          importedCount: createdLeads.length,
+          skippedDuplicatesCount,
+          orgId: currentOrgId,
+        };
       }
 
       try {
@@ -387,14 +533,26 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
             updatedAt: serverTimestamp(),
           });
         }
+        for (const tp of createdTouchpoints) {
+          const { id: tpDocId, ...tpRest } = tp;
+          batch.set(doc(db, 'touchpoints', tpDocId), {
+            ...stripUndefined(tpRest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
         await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'leads_csv_import');
       }
 
-      return createdLeads.length;
+      return {
+        importedCount: createdLeads.length,
+        skippedDuplicatesCount,
+        orgId: currentOrgId,
+      };
     },
-    [currentOrgId, data.leads, firebaseUser, setData]
+    [belongsToCurrentOrg, currentOrgId, currentUser.fullName, data.leads, firebaseUser, setData]
   );
 
   const updateLeadFields = useCallback(
@@ -515,6 +673,38 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
             }));
           },
         });
+
+        try {
+          const { executeWorkflowsForRecordChange } = await import(
+            '../utils/workflowRuntimeEngine'
+          );
+          const mergedLead = { ...targetLead, ...patch };
+          const wfRes = await executeWorkflowsForRecordChange({
+            orgId: currentOrgId,
+            moduleKey: 'leads',
+            eventType: 'edit',
+            record: mergedLead as unknown as Record<string, unknown>,
+            recordId: leadId,
+            recordLabel: `${mergedLead.fullName} (${mergedLead.unique_id})`,
+          });
+          if (wfRes.matchedRules.length > 0) {
+            if (wfRes.generatedSignals.length > 0) {
+              setSignals((prev) => [...wfRes.generatedSignals, ...prev]);
+            }
+            setData((prev) => ({
+              ...prev,
+              leads: prev.leads.map((l) =>
+                l.id === leadId
+                  ? { ...l, ...(wfRes.fieldPatch as Partial<Lead>), lastActivityLabel: 'الآن' }
+                  : l
+              ),
+              touchpoints: [...wfRes.generatedTouchpoints, ...prev.touchpoints],
+              tasks: [...wfRes.generatedTasks, ...prev.tasks],
+            }));
+          }
+        } catch {
+          // non-blocking
+        }
         return;
       }
 
@@ -523,6 +713,39 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
           ...prev,
           leads: prev.leads.map((l) => (l.id === leadId ? { ...l, ...patch } : l)),
         }));
+        if (targetLead) {
+          try {
+            const { executeWorkflowsForRecordChange } = await import(
+              '../utils/workflowRuntimeEngine'
+            );
+            const mergedLead = { ...targetLead, ...patch };
+            const wfRes = await executeWorkflowsForRecordChange({
+              orgId: currentOrgId,
+              moduleKey: 'leads',
+              eventType: 'edit',
+              record: mergedLead as unknown as Record<string, unknown>,
+              recordId: leadId,
+              recordLabel: `${mergedLead.fullName} (${mergedLead.unique_id})`,
+            });
+            if (wfRes.matchedRules.length > 0) {
+              if (wfRes.generatedSignals.length > 0) {
+                setSignals((prev) => [...wfRes.generatedSignals, ...prev]);
+              }
+              setData((prev) => ({
+                ...prev,
+                leads: prev.leads.map((l) =>
+                  l.id === leadId
+                    ? { ...l, ...(wfRes.fieldPatch as Partial<Lead>), lastActivityLabel: 'الآن' }
+                    : l
+                ),
+                touchpoints: [...wfRes.generatedTouchpoints, ...prev.touchpoints],
+                tasks: [...wfRes.generatedTasks, ...prev.tasks],
+              }));
+            }
+          } catch {
+            // non-blocking
+          }
+        }
         return;
       }
 
@@ -535,7 +758,7 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
         handleFirestoreError(err, OperationType.UPDATE, `leads/${leadId}`);
       }
     },
-    [currentOrgId, data.leads, firebaseUser, setData]
+    [currentOrgId, data.leads, firebaseUser, setData, setSignals]
   );
 
   const bulkUpdateLeads = useCallback(
@@ -1941,6 +2164,516 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
     [currentOrgId, firebaseUser, setData]
   );
 
+  const importLeadsWizard = useCallback(
+    async (
+      rows: WizardLeadRowInput[],
+      options: ImportWizardOptions
+    ): Promise<ImportWizardResult> => {
+      if (rows.length === 0) {
+        return { addedCount: 0, updatedCount: 0, skippedCount: 0, orgId: currentOrgId };
+      }
+
+      const ownerId = firebaseUser?.uid ?? PREVIEW_OWNER_ID;
+      const orgLeads = data.leads.filter((l) => belongsToCurrentOrg(l.org_id));
+      const runningIds = data.leads.map((l) => l.unique_id);
+
+      const channelToTouchpoint: Record<LeadChannel, TouchpointChannel> = {
+        whatsapp: 'واتساب',
+        instagram: 'إنستغرام',
+        messenger: 'موقع ويب',
+        website: 'موقع ويب',
+        phone: 'مكالمة',
+        referral: 'حدث',
+      };
+
+      const findMatch = (row: WizardLeadRowInput, pool: Lead[]): Lead | undefined => {
+        if (options.matchBy === 'none') return undefined;
+        if (options.matchBy === 'email') {
+          const target = normalizeEmail(row.email);
+          if (!target) return undefined;
+          return pool.find((l) => normalizeEmail(l.email) === target);
+        }
+        if (options.matchBy === 'phone') {
+          const target = normalizePhone(row.phone);
+          if (target.length < 7) return undefined;
+          return pool.find((l) => normalizePhone(l.phone) === target);
+        }
+        if (options.matchBy === 'rwq_id') {
+          const target = (row.unique_id ?? '').trim().toUpperCase();
+          if (!target) return undefined;
+          return pool.find((l) => (l.unique_id ?? '').trim().toUpperCase() === target);
+        }
+        return undefined;
+      };
+
+      const createdLeads: Lead[] = [];
+      const updatedLeadsMap = new Map<string, Lead>();
+      const createdTouchpoints: Touchpoint[] = [];
+      let skippedCount = 0;
+      const baseTs = Date.now();
+
+      // Working pool includes current org leads + newly created leads in this batch
+      const workingPool: Lead[] = [...orgLeads];
+
+      rows.forEach((row, idx) => {
+        const matched = findMatch(row, workingPool);
+
+        if (options.actionMode === 'add_only') {
+          if (matched) {
+            skippedCount += 1;
+            return;
+          }
+        } else if (options.actionMode === 'update_only') {
+          if (!matched) {
+            skippedCount += 1;
+            return;
+          }
+        }
+
+        const resolvedAiScore =
+          typeof row.aiScore === 'number' && Number.isFinite(row.aiScore)
+            ? Math.max(0, Math.min(100, Math.round(row.aiScore)))
+            : 74;
+
+        const resolvedEstimatedValue =
+          typeof row.estimatedValue === 'number' && Number.isFinite(row.estimatedValue)
+            ? Math.max(0, Math.round(row.estimatedValue))
+            : 0;
+
+        if (matched && (options.actionMode === 'update_only' || options.actionMode === 'upsert')) {
+          const mergedTags = Array.from(
+            new Set([...(matched.tags ?? []), ...(row.tags ?? [])])
+          ).slice(0, 20);
+          const mergedCustomValues = {
+            ...(matched.customValues ?? {}),
+            ...(row.customValues ?? {}),
+          };
+
+          const updatedLead: Lead = {
+            ...matched,
+            fullName: row.fullName?.trim() || matched.fullName,
+            company: row.company?.trim() || matched.company,
+            jobTitle: row.jobTitle?.trim() || matched.jobTitle,
+            phone: row.phone?.trim() || matched.phone,
+            email: row.email?.trim() || matched.email,
+            city: row.city?.trim() || matched.city,
+            source: row.source?.trim() || matched.source,
+            channel: row.channel || matched.channel,
+            status: row.status || matched.status,
+            aiScore:
+              typeof row.aiScore === 'number' && Number.isFinite(row.aiScore)
+                ? resolvedAiScore
+                : matched.aiScore,
+            estimatedValue:
+              row.estimatedValue !== undefined && row.estimatedValue > 0
+                ? resolvedEstimatedValue
+                : matched.estimatedValue,
+            assignedToName: row.assignedToName?.trim() || matched.assignedToName,
+            tags: mergedTags.length > 0 ? mergedTags : matched.tags,
+            notes: row.notes?.trim() || matched.notes,
+            campaign: row.campaign?.trim() || matched.campaign,
+            adId: row.adId?.trim() || matched.adId,
+            customValues:
+              Object.keys(mergedCustomValues).length > 0 ? mergedCustomValues : undefined,
+            lastActivityLabel: 'الآن',
+          };
+
+          updatedLeadsMap.set(matched.id, updatedLead);
+          const poolIdx = workingPool.findIndex((p) => p.id === matched.id);
+          if (poolIdx >= 0) workingPool[poolIdx] = updatedLead;
+
+          const tpId = `tp_csv_upd_${baseTs}_${idx}`;
+          createdTouchpoints.push({
+            id: tpId,
+            ownerId,
+            org_id: currentOrgId,
+            channel: channelToTouchpoint[updatedLead.channel ?? 'website'] ?? 'حدث',
+            summary: `تحديث سجل العميل عبر معالج الاستيراد (${updatedLead.source || 'CSV'}) — الحالة: ${updatedLead.status}`.slice(
+              0,
+              300
+            ),
+            relatedEntityType: 'lead',
+            relatedEntityId: updatedLead.id,
+            relatedEntityName: updatedLead.fullName.slice(0, 140),
+            occurredAt: 'الآن',
+            leadId: updatedLead.id,
+            leadUniqueId: updatedLead.unique_id,
+            eventType: 'تحديث استيراد CSV',
+          });
+          return;
+        }
+
+        // Otherwise create a new Lead record
+        const providedRwq = (row.unique_id ?? '').trim().toUpperCase();
+        const unique_id =
+          providedRwq.startsWith('RWQ-') && !runningIds.includes(providedRwq)
+            ? providedRwq
+            : generateLeadUniqueId(runningIds);
+        runningIds.push(unique_id);
+
+        const leadId = `lead_wiz_${baseTs}_${idx}`;
+        const tpId = `tp_wiz_${baseTs}_${idx}`;
+
+        const newLead: Lead = {
+          id: leadId,
+          ownerId,
+          org_id: currentOrgId,
+          unique_id,
+          fullName: row.fullName?.trim() || 'عميل مستورد',
+          company: row.company?.trim() || undefined,
+          jobTitle: row.jobTitle?.trim() || undefined,
+          phone: row.phone?.trim() || undefined,
+          email: row.email?.trim() || undefined,
+          city: row.city?.trim() || 'الرياض، السعودية',
+          source: row.source?.trim() || 'استيراد CSV',
+          channel: row.channel || 'website',
+          status: row.status || 'جديد',
+          aiScore: resolvedAiScore,
+          estimatedValue: resolvedEstimatedValue,
+          assignedToName: row.assignedToName?.trim() || currentUser.fullName,
+          tags: row.tags && row.tags.length > 0 ? row.tags : ['استيراد_CSV'],
+          notes: row.notes?.trim() || undefined,
+          campaign: row.campaign?.trim() || undefined,
+          adId: row.adId?.trim() || undefined,
+          customValues:
+            row.customValues && Object.keys(row.customValues).length > 0
+              ? row.customValues
+              : undefined,
+          lastActivityLabel: 'الآن',
+          lastMessageSnippet:
+            row.notes?.trim() ||
+            `تم استيراد العميل (${row.company ? `${row.company} · ` : ''}${row.source || 'CSV'})`,
+          awaitingReplyHours: 0,
+          converted: false,
+        };
+
+        createdLeads.push(newLead);
+        workingPool.push(newLead);
+
+        createdTouchpoints.push({
+          id: tpId,
+          ownerId,
+          org_id: currentOrgId,
+          channel: channelToTouchpoint[newLead.channel ?? 'website'] ?? 'حدث',
+          summary: `استيراد عميل محتمل عبر معالج CSV (${newLead.source || 'CSV'}) — الحالة: ${newLead.status}`.slice(
+            0,
+            300
+          ),
+          relatedEntityType: 'lead',
+          relatedEntityId: leadId,
+          relatedEntityName: newLead.fullName.slice(0, 140),
+          occurredAt: 'الآن',
+          leadId,
+          leadUniqueId: unique_id,
+          eventType: 'استيراد CSV',
+        });
+      });
+
+      const addedCount = createdLeads.length;
+      const updatedCount = updatedLeadsMap.size;
+
+      if (addedCount === 0 && updatedCount === 0) {
+        return { addedCount: 0, updatedCount: 0, skippedCount, orgId: currentOrgId };
+      }
+
+      if (!firebaseUser) {
+        setData((prev) => ({
+          ...prev,
+          leads: [
+            ...createdLeads,
+            ...prev.leads.map((l) => updatedLeadsMap.get(l.id) ?? l),
+          ],
+          touchpoints: [...createdTouchpoints, ...prev.touchpoints],
+        }));
+        return { addedCount, updatedCount, skippedCount, orgId: currentOrgId };
+      }
+
+      try {
+        const batch = writeBatch(db);
+        for (const lead of createdLeads) {
+          const { id: docId, ...rest } = lead;
+          batch.set(doc(db, 'leads', docId), {
+            ...stripUndefined(rest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        for (const [docId, updated] of updatedLeadsMap.entries()) {
+          const { id: _id, ...rest } = updated;
+          batch.update(doc(db, 'leads', docId), {
+            ...stripUndefined(rest),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        for (const tp of createdTouchpoints) {
+          const { id: tpDocId, ...tpRest } = tp;
+          batch.set(doc(db, 'touchpoints', tpDocId), {
+            ...stripUndefined(tpRest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'leads_wizard_import');
+      }
+
+      return { addedCount, updatedCount, skippedCount, orgId: currentOrgId };
+    },
+    [belongsToCurrentOrg, currentOrgId, currentUser.fullName, data.leads, firebaseUser, setData]
+  );
+
+  const importContactsWizard = useCallback(
+    async (
+      rows: WizardContactRowInput[],
+      options: ImportWizardOptions
+    ): Promise<ImportWizardResult> => {
+      if (rows.length === 0) {
+        return { addedCount: 0, updatedCount: 0, skippedCount: 0, orgId: currentOrgId };
+      }
+
+      const ownerId = firebaseUser?.uid ?? PREVIEW_OWNER_ID;
+      const orgContacts = data.contacts.filter((c) => belongsToCurrentOrg(c.org_id));
+      const orgAccounts = data.accounts.filter((a) => belongsToCurrentOrg(a.org_id));
+      const runningIds = [
+        ...data.leads.map((l) => l.unique_id),
+        ...data.contacts.map((c) => c.leadUniqueId).filter((v): v is string => Boolean(v)),
+      ];
+
+      const channelToTp: Record<LeadChannel, TouchpointChannel> = {
+        whatsapp: 'واتساب',
+        instagram: 'إنستغرام',
+        messenger: 'موقع ويب',
+        website: 'موقع ويب',
+        phone: 'مكالمة',
+        referral: 'حدث',
+      };
+
+      const findMatch = (row: WizardContactRowInput, pool: Contact[]): Contact | undefined => {
+        if (options.matchBy === 'none') return undefined;
+        if (options.matchBy === 'email') {
+          const target = normalizeEmail(row.email);
+          if (!target) return undefined;
+          return pool.find((c) => normalizeEmail(c.email) === target);
+        }
+        if (options.matchBy === 'phone') {
+          const target = normalizePhone(row.phone);
+          if (target.length < 7) return undefined;
+          return pool.find((c) => normalizePhone(c.phone) === target);
+        }
+        if (options.matchBy === 'rwq_id') {
+          const target = (row.leadUniqueId ?? '').trim().toUpperCase();
+          if (!target) return undefined;
+          return pool.find((c) => (c.leadUniqueId ?? '').trim().toUpperCase() === target);
+        }
+        return undefined;
+      };
+
+      const createdContacts: Contact[] = [];
+      const updatedContactsMap = new Map<string, Contact>();
+      const createdTouchpoints: Touchpoint[] = [];
+      let skippedCount = 0;
+      const baseTs = Date.now();
+
+      const workingPool: Contact[] = [...orgContacts];
+
+      rows.forEach((row, idx) => {
+        const matched = findMatch(row, workingPool);
+
+        if (options.actionMode === 'add_only') {
+          if (matched) {
+            skippedCount += 1;
+            return;
+          }
+        } else if (options.actionMode === 'update_only') {
+          if (!matched) {
+            skippedCount += 1;
+            return;
+          }
+        }
+
+        const matchedAccount = orgAccounts.find(
+          (a) => a.name.trim().toLowerCase() === (row.accountName ?? '').trim().toLowerCase()
+        );
+
+        if (matched && (options.actionMode === 'update_only' || options.actionMode === 'upsert')) {
+          const mergedTags = Array.from(
+            new Set([...(matched.tags ?? []), ...(row.tags ?? [])])
+          ).slice(0, 20);
+          const mergedCustomValues = {
+            ...(matched.customValues ?? {}),
+            ...(row.customValues ?? {}),
+          };
+
+          const updatedContact: Contact = {
+            ...matched,
+            fullName: row.fullName?.trim() || matched.fullName,
+            accountId: matchedAccount ? matchedAccount.id : matched.accountId,
+            accountName: matchedAccount
+              ? matchedAccount.name
+              : row.accountName?.trim() || matched.accountName,
+            jobTitle: row.jobTitle?.trim() || matched.jobTitle,
+            phone: row.phone?.trim() || matched.phone,
+            email: row.email?.trim() || matched.email,
+            city: row.city?.trim() || matched.city,
+            primarySource: row.primarySource?.trim() || matched.primarySource,
+            contactStatus: row.contactStatus || matched.contactStatus,
+            channel: row.channel || matched.channel,
+            assignedToName: row.assignedToName?.trim() || matched.assignedToName,
+            tags: mergedTags.length > 0 ? mergedTags : matched.tags,
+            notes: row.notes?.trim() || matched.notes,
+            customValues:
+              Object.keys(mergedCustomValues).length > 0 ? mergedCustomValues : undefined,
+            lastActivityLabel: 'الآن',
+          };
+
+          updatedContactsMap.set(matched.id, updatedContact);
+          const poolIdx = workingPool.findIndex((p) => p.id === matched.id);
+          if (poolIdx >= 0) workingPool[poolIdx] = updatedContact;
+
+          const tpId = `tp_con_upd_${baseTs}_${idx}`;
+          createdTouchpoints.push({
+            id: tpId,
+            ownerId,
+            org_id: currentOrgId,
+            channel: channelToTp[updatedContact.channel ?? 'website'] ?? 'حدث',
+            summary: `تحديث جهة الاتصال عبر معالج الاستيراد (${updatedContact.primarySource || 'CSV'}) — الحالة: ${updatedContact.contactStatus}`.slice(
+              0,
+              300
+            ),
+            relatedEntityType: 'contact',
+            relatedEntityId: updatedContact.id,
+            relatedEntityName: updatedContact.fullName.slice(0, 140),
+            occurredAt: 'الآن',
+            leadUniqueId: updatedContact.leadUniqueId,
+            eventType: 'تحديث استيراد CSV',
+          });
+          return;
+        }
+
+        const providedRwq = (row.leadUniqueId ?? '').trim().toUpperCase();
+        const leadUniqueId =
+          providedRwq.startsWith('RWQ-') && !runningIds.includes(providedRwq)
+            ? providedRwq
+            : generateLeadUniqueId(runningIds);
+        runningIds.push(leadUniqueId);
+
+        const contactId = `con_wiz_${baseTs}_${idx}`;
+        const tpId = `tp_con_wiz_${baseTs}_${idx}`;
+
+        const newContact: Contact = {
+          id: contactId,
+          ownerId,
+          org_id: currentOrgId,
+          fullName: row.fullName?.trim() || 'جهة اتصال مستوردة',
+          accountId: matchedAccount ? matchedAccount.id : 'unassigned',
+          accountName: matchedAccount
+            ? matchedAccount.name
+            : row.accountName?.trim() || 'عميل فردي B2C',
+          jobTitle: row.jobTitle?.trim() || undefined,
+          email: row.email?.trim() || undefined,
+          phone: row.phone?.trim() || undefined,
+          city: row.city?.trim() || 'الرياض، السعودية',
+          isPrimary: true,
+          leadUniqueId,
+          primarySource: row.primarySource?.trim() || 'استيراد CSV',
+          contactStatus: row.contactStatus || 'عميل نشط',
+          channel: row.channel || 'website',
+          assignedToName: row.assignedToName?.trim() || currentUser.fullName,
+          tags: row.tags && row.tags.length > 0 ? row.tags : ['استيراد_CSV'],
+          lastActivityLabel: 'الآن',
+          lastMessageSnippet: row.notes?.trim() || 'تم استيراد جهة الاتصال عبر معالج CSV.',
+          notes: row.notes?.trim() || undefined,
+          customValues:
+            row.customValues && Object.keys(row.customValues).length > 0
+              ? row.customValues
+              : undefined,
+        };
+
+        createdContacts.push(newContact);
+        workingPool.push(newContact);
+
+        createdTouchpoints.push({
+          id: tpId,
+          ownerId,
+          org_id: currentOrgId,
+          channel: channelToTp[newContact.channel ?? 'website'] ?? 'حدث',
+          summary: `استيراد جهة اتصال عبر معالج CSV (${newContact.primarySource || 'CSV'}) — الحالة: ${newContact.contactStatus}`.slice(
+            0,
+            300
+          ),
+          relatedEntityType: 'contact',
+          relatedEntityId: contactId,
+          relatedEntityName: newContact.fullName.slice(0, 140),
+          occurredAt: 'الآن',
+          leadUniqueId,
+          eventType: 'استيراد CSV',
+        });
+      });
+
+      const addedCount = createdContacts.length;
+      const updatedCount = updatedContactsMap.size;
+
+      if (addedCount === 0 && updatedCount === 0) {
+        return { addedCount: 0, updatedCount: 0, skippedCount, orgId: currentOrgId };
+      }
+
+      if (!firebaseUser) {
+        setData((prev) => ({
+          ...prev,
+          contacts: [
+            ...createdContacts,
+            ...prev.contacts.map((c) => updatedContactsMap.get(c.id) ?? c),
+          ],
+          touchpoints: [...createdTouchpoints, ...prev.touchpoints],
+        }));
+        return { addedCount, updatedCount, skippedCount, orgId: currentOrgId };
+      }
+
+      try {
+        const batch = writeBatch(db);
+        for (const c of createdContacts) {
+          const { id: docId, ...rest } = c;
+          batch.set(doc(db, 'contacts', docId), {
+            ...stripUndefined(rest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        for (const [docId, updated] of updatedContactsMap.entries()) {
+          const { id: _id, ...rest } = updated;
+          batch.update(doc(db, 'contacts', docId), {
+            ...stripUndefined(rest),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        for (const tp of createdTouchpoints) {
+          const { id: tpDocId, ...tpRest } = tp;
+          batch.set(doc(db, 'touchpoints', tpDocId), {
+            ...stripUndefined(tpRest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'contacts_wizard_import');
+      }
+
+      return { addedCount, updatedCount, skippedCount, orgId: currentOrgId };
+    },
+    [
+      belongsToCurrentOrg,
+      currentOrgId,
+      currentUser.fullName,
+      data.accounts,
+      data.contacts,
+      data.leads,
+      firebaseUser,
+      setData,
+    ]
+  );
+
   const scopedLeads = useMemo(
     () =>
       data.leads.filter(
@@ -1978,6 +2711,7 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
       touchpoints: scopedTouchpoints,
       createLead,
       importLeadsBatch,
+      importLeadsWizard,
       updateLeadFields,
       bulkUpdateLeads,
       bulkManageTags,
@@ -1989,6 +2723,7 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
       convertLead,
       createContact,
       importContactsBatch,
+      importContactsWizard,
       updateContactFields,
       bulkUpdateContacts,
       bulkManageContactTags,
@@ -2007,6 +2742,7 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
       scopedTouchpoints,
       createLead,
       importLeadsBatch,
+      importLeadsWizard,
       updateLeadFields,
       bulkUpdateLeads,
       bulkManageTags,
@@ -2018,6 +2754,7 @@ export function LeadsContactsProvider({ children }: { children: React.ReactNode 
       convertLead,
       createContact,
       importContactsBatch,
+      importContactsWizard,
       updateContactFields,
       bulkUpdateContacts,
       bulkManageContactTags,

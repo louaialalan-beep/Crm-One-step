@@ -500,6 +500,11 @@ export const ContactsPage: React.FC = () => {
           setSplitContactId(contactId);
           setViewMode('split');
         }}
+        onCsvImported={(res) => {
+          showToast(
+            `اكتمل استيراد جهات الاتصال عبر معالج Zoho CRM: تم إضافة (${res.addedCount}) سجل جديد، وتحديث (${res.updatedCount}) سجل، وتخطي (${res.skippedCount}) سجل — مع توليد RWQ-xxxxx ونقاط التماس وعزل المؤسسة (${res.orgId}).`
+          );
+        }}
       />
 
       <CreateContactDealModal

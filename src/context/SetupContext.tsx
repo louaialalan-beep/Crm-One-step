@@ -157,6 +157,16 @@ export interface SetupContextValue {
     fromCurrencyCode?: string,
     explicitRate?: number
   ) => number;
+
+  createCustomField: (input: {
+    module: CrmModuleKey;
+    label: string;
+    fieldKey?: string;
+    fieldType: CustomField['fieldType'];
+    required?: boolean;
+    section?: string;
+    options?: string[];
+  }) => Promise<CustomField>;
 }
 
 const SetupContext = createContext<SetupContextValue | null>(null);
@@ -2034,6 +2044,98 @@ export function SetupProvider({ children }: { children: React.ReactNode }) {
     [currentOrgId, firebaseUser, setData]
   );
 
+  const createCustomField = useCallback(
+    async (input: {
+      module: CrmModuleKey;
+      label: string;
+      fieldKey?: string;
+      fieldType: CustomField['fieldType'];
+      required?: boolean;
+      section?: string;
+      options?: string[];
+    }): Promise<CustomField> => {
+      const ownerId = firebaseUser?.uid ?? PREVIEW_OWNER_ID;
+      const cleanLabel = input.label.trim() || 'حقل مخصص جديد';
+      const generatedKey =
+        input.fieldKey?.trim().replace(/[^a-zA-Z0-9_]/g, '_') ||
+        `cf_${input.module}_${Date.now().toString().slice(-6)}`;
+
+      const existingModuleFields = scopedCustomFields.filter((f) => f.module === input.module);
+      const nextOrder =
+        existingModuleFields.reduce((max, f) => Math.max(max, f.order ?? 0), 0) + 1;
+
+      const fieldId = `cf_${input.module}_${Date.now()}`;
+      const newField: CustomField = {
+        id: fieldId,
+        ownerId,
+        org_id: currentOrgId,
+        module: input.module,
+        fieldKey: generatedKey,
+        api_name: generatedKey,
+        label: cleanLabel,
+        fieldType: input.fieldType,
+        section: input.section?.trim() || 'حقول مخصصة إضافية',
+        required: Boolean(input.required),
+        order: nextOrder,
+        options:
+          input.fieldType === 'select' && input.options && input.options.length > 0
+            ? input.options
+            : undefined,
+      };
+
+      setData((prev) => ({
+        ...prev,
+        custom_fields: [...prev.custom_fields, newField],
+      }));
+
+      // Also sync with CustomFieldsBuilderPage localStorage if present
+      try {
+        const rawLayouts = localStorage.getItem('riwaq_custom_layouts_v2');
+        if (rawLayouts) {
+          const parsedLayouts = JSON.parse(rawLayouts);
+          if (parsedLayouts && parsedLayouts[input.module]) {
+            const modLayout = parsedLayouts[input.module];
+            const firstSecId = modLayout.sections?.[0]?.id || `sec_${input.module}_basic`;
+            modLayout.fields = [
+              ...(modLayout.fields || []),
+              {
+                id: fieldId,
+                label: cleanLabel,
+                apiName: generatedKey,
+                type: input.fieldType === 'select' ? 'picklist' : input.fieldType === 'boolean' ? 'checkbox' : input.fieldType,
+                sectionId: firstSecId,
+                required: Boolean(input.required),
+                unique: false,
+                encrypted: false,
+                visibleToProfiles: ['مدير النظام', 'مدير مبيعات', 'مندوب مبيعات'],
+                picklistOptions: newField.options,
+              },
+            ];
+            localStorage.setItem('riwaq_custom_layouts_v2', JSON.stringify(parsedLayouts));
+          }
+        }
+      } catch {
+        // ignore localStorage sync errors
+      }
+
+      if (firebaseUser) {
+        try {
+          const { id: _id, ...rest } = newField;
+          await setDoc(doc(db, 'custom_fields', fieldId), {
+            ...stripUndefined(rest),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `custom_fields/${fieldId}`);
+        }
+      }
+
+      return newField;
+    },
+    [currentOrgId, firebaseUser, scopedCustomFields, setData]
+  );
+
   const value = useMemo<SetupContextValue>(
     () => ({
       organizations: organizationsList,
@@ -2086,6 +2188,7 @@ export function SetupProvider({ children }: { children: React.ReactNode }) {
       syncLiveCurrencyRates,
       formatOrgCurrency,
       convertToBaseCurrency,
+      createCustomField,
     }),
     [
       organizationsList,
@@ -2140,6 +2243,7 @@ export function SetupProvider({ children }: { children: React.ReactNode }) {
       syncLiveCurrencyRates,
       formatOrgCurrency,
       convertToBaseCurrency,
+      createCustomField,
     ]
   );
 

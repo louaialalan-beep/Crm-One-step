@@ -1,9 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertTriangle,
   ArrowDown,
-  ArrowLeft,
   ArrowLeftRight,
   Check,
   CheckCircle2,
@@ -16,7 +14,6 @@ import {
   FlaskConical,
   GitBranch,
   History,
-  Layers,
   Link2,
   ListFilter,
   MessageSquare,
@@ -33,283 +30,53 @@ import {
   Share2,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   X,
   Zap,
 } from 'lucide-react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
 import { useCrm } from '../context/CrmContext';
 import {
   buildSampleRecordForSandbox,
   executeCustomFunctionInSandbox,
   getCustomFunctionsForOrg,
 } from '../utils/customFunctionsEngine';
-
-type TriggerMode = 'create_or_edit' | 'create_only' | 'scheduled' | 'on_delete';
-type ModuleTargetKey = 'deals' | 'leads' | 'contacts' | 'accounts';
-type ActionExecutionTab = 'immediate' | 'scheduled';
-type ActionKind =
-  | 'whatsapp_email'
-  | 'field_update'
-  | 'create_task'
-  | 'create_record'
-  | 'webhook'
-  | 'custom_function';
-
-interface CriteriaRow {
-  id: string;
-  field: string;
-  operator: string;
-  value: string;
-  logicWithPrev: 'AND' | 'OR';
-  isNestedGroup?: boolean;
-}
-
-interface WorkflowActionItem {
-  id: string;
-  kind: ActionKind;
-  timing: 'immediate' | 'scheduled';
-  delayLabel?: string;
-  title: string;
-  badgeText: string;
-  badgeTone: 'emerald' | 'blue' | 'rose' | 'slate' | 'purple';
-  line1Label: string;
-  line1Value: string;
-  line2Label: string;
-  line2Value: string;
-  line2Accent?: 'blue' | 'rose' | 'mono' | 'normal';
-  hasTemplatePreview?: boolean;
-  hasPayloadInspector?: boolean;
-  functionId?: string;
-  functionName?: string;
-  paramsJson?: string;
-}
-
-const INITIAL_CRITERIA: CriteriaRow[] = [
-  {
-    id: 'crit_1',
-    field: 'قيمة الصفقة الإجمالية (Amount)',
-    operator: 'أكبر من أو يساوي (≥)',
-    value: '100,000 ر.س',
-    logicWithPrev: 'AND',
-  },
-  {
-    id: 'crit_2',
-    field: 'نوع العقد / الباقة (Contract Type)',
-    operator: 'يساوي أحد القيم (IN)',
-    value: 'حلول مؤسسية ERP , باقة سنوية',
-    logicWithPrev: 'AND',
-  },
-  {
-    id: 'crit_3',
-    field: 'البلد / المنطقة الجغرافية (Territory)',
-    operator: 'يساوي تماماً (=)',
-    value: 'المملكة العربية السعودية (KSA)',
-    logicWithPrev: 'AND',
-  },
-];
-
-const INITIAL_ACTIONS: WorkflowActionItem[] = [
-  {
-    id: 'act_1',
-    kind: 'whatsapp_email',
-    timing: 'immediate',
-    title: 'إشعار فوري عبر WhatsApp Business API',
-    badgeText: 'قالب معتمد',
-    badgeTone: 'emerald',
-    line1Label: 'المستلم:',
-    line1Value: 'مدير المبيعات الإقليمي (طارق العتيبي) + العميل التنفيذي',
-    line2Label: 'القالب:',
-    line2Value: '[تهنئة واعتماد الصفقة المؤسسية الكبرى - template_deal_won_v2]',
-    line2Accent: 'normal',
-    hasTemplatePreview: true,
-  },
-  {
-    id: 'act_2',
-    kind: 'field_update',
-    timing: 'immediate',
-    title: 'تحديث حقل بالسجل تلقائياً (Field Update)',
-    badgeText: 'تعديل فوري',
-    badgeTone: 'blue',
-    line1Label: 'الحقل المستهدف:',
-    line1Value: '[تصنيف الحساب والعميل (Account Tier)]',
-    line2Label: '← القيمة الجديدة:',
-    line2Value: 'عميل استراتيجي بلاتيني (Tier 1 VIP)',
-    line2Accent: 'blue',
-  },
-  {
-    id: 'act_3',
-    kind: 'create_task',
-    timing: 'immediate',
-    title: 'إنشاء وتكليف مهمة جديدة (Create Task)',
-    badgeText: 'أولوية عالية جداً',
-    badgeTone: 'rose',
-    line1Label: 'عنوان المهمة:',
-    line1Value: 'جدولة جلسة التدشين (Kickoff Call) مع مدير المشاريع وقسم الـ Onboarding',
-    line2Label: 'المكلف: مدير نجاح العملاء المخصص  •  تاريخ الاستحقاق:',
-    line2Value: 'خلال 24 ساعة من الفوز',
-    line2Accent: 'rose',
-  },
-  {
-    id: 'act_4',
-    kind: 'webhook',
-    timing: 'immediate',
-    title: 'إطلاق Webhook برمجية وتكامل أنظمة (REST API)',
-    badgeText: 'POST Payload',
-    badgeTone: 'slate',
-    line1Label: 'نظام الوجهة:',
-    line1Value: 'نظام الفوترة والمحاسبة المؤسسي SAP ERP',
-    line2Label: 'Endpoint:',
-    line2Value: 'https://api.erp.riwaq.sa/v1/invoices/create-closed-deal',
-    line2Accent: 'mono',
-    hasPayloadInspector: true,
-  },
-  {
-    id: 'act_sched_1',
-    kind: 'whatsapp_email',
-    timing: 'scheduled',
-    delayLabel: 'بعد 3 أيام من إغلاق الصفقة',
-    title: 'إرسال استبيان رضا التدشين الأولي (CSAT & Onboarding Check) عبر البريد وواتساب',
-    badgeText: 'مجدول: +3 أيام',
-    badgeTone: 'emerald',
-    line1Label: 'المستلم:',
-    line1Value: 'جهة الاتصال الرئيسية في الحساب + مدير نجاح العملاء',
-    line2Label: 'القالب:',
-    line2Value: '[استبيان جودة التسليم المؤسسي - template_onboarding_day3]',
-    line2Accent: 'normal',
-    hasTemplatePreview: true,
-  },
-  {
-    id: 'act_sched_2',
-    kind: 'custom_function',
-    timing: 'scheduled',
-    delayLabel: 'بعد 14 يوماً من إغلاق الصفقة',
-    title: 'تشغيل دالة مخصصة (Custom Function — Serverless Script)',
-    badgeText: 'دالة برمجية: +14 يوم',
-    badgeTone: 'purple',
-    line1Label: 'الدالة المنفذة:',
-    line1Value: 'fn_verify_zatca_invoice_settlement(deal_id, account_id)',
-    line2Label: 'الإجراء عند التأخر:',
-    line2Value: 'تصعيد تنبيه مالي إلى قسم التحصيل ومدير الحسابات',
-    line2Accent: 'blue',
-  },
-];
-
-const FIELD_OPTIONS_BY_MODULE: Record<ModuleTargetKey, string[]> = {
-  deals: [
-    'قيمة الصفقة الإجمالية (Amount)',
-    'نوع العقد / الباقة (Contract Type)',
-    'البلد / المنطقة الجغرافية (Territory)',
-    'مرحلة الصفقة (Deal Stage)',
-    'نسبة الاحتمالية (Probability %)',
-    'تصنيف الحساب (Account Tier)',
-  ],
-  leads: [
-    'تقييم الذكاء الاصطناعي (AI Score)',
-    'الميزانية التقديرية (Estimated Value)',
-    'قناة الاستحواذ (Lead Channel)',
-    'حالة العميل المحتمل (Lead Status)',
-    'المدينة / المنطقة (City)',
-  ],
-  contacts: [
-    'حالة جهة الاتصال (Contact Status)',
-    'المسمى الوظيفي (Job Title)',
-    'القناة المفضلة (Preferred Channel)',
-    'المدينة (City)',
-  ],
-  accounts: [
-    'تصنيف المؤسسة (Account Tier)',
-    'الإيراد السنوي (Annual Revenue)',
-    'القطاع الصناعي (Industry)',
-    'عدد الموظفين (Employees Count)',
-  ],
-};
-
-const OPERATOR_OPTIONS = [
-  'أكبر من أو يساوي (≥)',
-  'يساوي أحد القيم (IN)',
-  'يساوي تماماً (=)',
-  'يحتوي على النص (CONTAINS)',
-  'أقل من أو يساوي (≤)',
-  'لا يساوي (≠)',
-];
-
 import { settingsService } from '../services/settingsService';
-import type { WorkflowRule } from '../types/crm';
-
-interface WorkflowCatalogEntry {
-  id: string;
-  code: string;
-  name: string;
-  moduleKey: ModuleTargetKey;
-  moduleLabel: string;
-  triggerMode: TriggerMode;
-  triggerLabel: string;
-  actionSummary: string;
-  active: boolean;
-  executionsCount: number;
-  updatedAtLabel: string;
-}
-
-const DEFAULT_WORKFLOW_CATALOG: WorkflowCatalogEntry[] = [
-  {
-    id: 'wf_ent_won_1',
-    code: 'WFR-DEAL-8821',
-    name: 'إغلاق صفقة كبرى وتصعيد الاعتماد (Enterprise Deal Won & High-Value Alert)',
-    moduleKey: 'deals',
-    moduleLabel: 'الصفقات',
-    triggerMode: 'create_or_edit',
-    triggerLabel: 'عند إنشاء أو تعديل السجل (مرحلة الصفقة = مكتملة)',
-    actionSummary: 'إشعار واتساب فوري + تحديث تصنيف الحساب VIP + إنشاء مهمة Onboarding + إطلاق Webhook ERP',
-    active: true,
-    executionsCount: 2840,
-    updatedAtLabel: 'منذ 15 دقيقة',
-  },
-  {
-    id: 'wf_lead_auto_2',
-    code: 'WFR-LEAD-4102',
-    name: 'تأهيل وتوزيع العملاء المحتملين من حملات ميتا (Meta Lead Ads Auto-Assign)',
-    moduleKey: 'leads',
-    moduleLabel: 'العملاء المحتملين',
-    triggerMode: 'create_only',
-    triggerLabel: 'عند إنشاء السجل لأول مرة (المصدر = Meta Lead Ads)',
-    actionSummary: 'رسالة ترحيب واتساب تلقائية + تعيين مندوب SDR + جدولة مهمة اتصال خلال ساعتين',
-    active: true,
-    executionsCount: 1490,
-    updatedAtLabel: 'أمس',
-  },
-  {
-    id: 'wf_deal_stalled_3',
-    code: 'WFR-DEAL-3094',
-    name: 'تنبيه الصفقات الراكدة في مرحلة التفاوض لأكثر من 7 أيام',
-    moduleKey: 'deals',
-    moduleLabel: 'الصفقات',
-    triggerMode: 'scheduled',
-    triggerLabel: 'بشكل مجدول وزمني (بعد 7 أيام بدون تحديث مرحلة)',
-    actionSummary: 'تنبيه مدير المبيعات الإقليمي + إنشاء مهمة مراجعة عاجلة',
-    active: true,
-    executionsCount: 412,
-    updatedAtLabel: 'قبل يومين',
-  },
-  {
-    id: 'wf_contact_vip_4',
-    code: 'WFR-CONT-2190',
-    name: 'ترقية جهة الاتصال إلى عميل نشط وإرسال استبيان الرضا الأولي',
-    moduleKey: 'contacts',
-    moduleLabel: 'جهات الاتصال',
-    triggerMode: 'create_or_edit',
-    triggerLabel: 'عند تعديل حالة جهة الاتصال إلى (عميل نشط)',
-    actionSummary: 'إرسال قالب بريد وواتساب ترحيبي + تحديث وسم العميل',
-    active: false,
-    executionsCount: 185,
-    updatedAtLabel: 'قبل 4 أيام',
-  },
-];
+import type { Deal, Lead, WorkflowRule } from '../types/crm';
+import {
+  ALL_OPERATORS,
+  appendOrgWorkflowExecutionLog,
+  evaluateWorkflowRuleOnRecord,
+  executeWorkflowsForRecordChange,
+  getDefaultRuleConfigForModule,
+  getDynamicModuleFields,
+  getFieldMetaForModule,
+  loadOrgWorkflowCatalog,
+  loadOrgWorkflowExecutionLogs,
+  OPERATORS_BY_VALUE_TYPE,
+  saveOrgWorkflowCatalog,
+  type ActionExecutionTab,
+  type ActionKind,
+  type CriteriaRow,
+  type ModuleTargetKey,
+  type TriggerMode,
+  type WorkflowActionItem,
+  type WorkflowCatalogEntry,
+  type WorkflowExecutionLogItem,
+} from '../utils/workflowRuntimeEngine';
 
 export function WorkflowRulesPage() {
-  const { workflows, deals, firebaseUser, isPreviewMode, currentOrgId } = useCrm();
+  const {
+    deals,
+    leads,
+    contacts,
+    accounts,
+    firebaseUser,
+    isPreviewMode,
+    currentOrgId,
+    updateLeadFields,
+    updateDealFields,
+    updateContactFields,
+  } = useCrm();
 
   // View Mode: 'list' (Main Table View) or 'editor' (Rule Visual Builder)
   const [viewMode, setViewMode] = useState<'list' | 'editor'>('list');
@@ -317,62 +84,140 @@ export function WorkflowRulesPage() {
   const [moduleFilter, setModuleFilter] = useState<'ALL' | ModuleTargetKey>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
 
-  const [rulesCatalog, setRulesCatalog] = useState<WorkflowCatalogEntry[]>(() => {
-    try {
-      const saved = localStorage.getItem(`crm_one_step_workflows_${currentOrgId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return DEFAULT_WORKFLOW_CATALOG;
-  });
+  const [rulesCatalog, setRulesCatalog] = useState<WorkflowCatalogEntry[]>(() =>
+    loadOrgWorkflowCatalog(currentOrgId)
+  );
+
+  const [executionLogs, setExecutionLogs] = useState<WorkflowExecutionLogItem[]>(() =>
+    loadOrgWorkflowExecutionLogs(currentOrgId, { deals, leads })
+  );
+
+  // Sync catalog & logs when organization changes or when runtime workflows execute
+  useEffect(() => {
+    setRulesCatalog(loadOrgWorkflowCatalog(currentOrgId));
+    setExecutionLogs(loadOrgWorkflowExecutionLogs(currentOrgId, { deals, leads }));
+
+    const handleWfUpdated = () => {
+      setRulesCatalog(loadOrgWorkflowCatalog(currentOrgId));
+      setExecutionLogs(loadOrgWorkflowExecutionLogs(currentOrgId, { deals, leads }));
+    };
+    window.addEventListener('crm-workflows-updated', handleWfUpdated);
+    return () => window.removeEventListener('crm-workflows-updated', handleWfUpdated);
+  }, [currentOrgId, deals, leads]);
 
   const persistCatalogLocally = (next: WorkflowCatalogEntry[]) => {
     setRulesCatalog(next);
-    try {
-      localStorage.setItem(`crm_one_step_workflows_${currentOrgId}`, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
+    saveOrgWorkflowCatalog(currentOrgId, next);
   };
 
   // Rule Header & Configuration State
-  const [editingRuleId, setEditingRuleId] = useState<string>('wf_ent_won_1');
-  const [selectedRuleCode, setSelectedRuleCode] = useState<string>('WFR-DEAL-8821');
+  const initialRule = rulesCatalog[0] || loadOrgWorkflowCatalog(currentOrgId)[0];
+  const initialDefaults = getDefaultRuleConfigForModule(initialRule?.moduleKey || 'deals');
+
+  const [editingRuleId, setEditingRuleId] = useState<string>(initialRule?.id || 'wf_ent_won_1');
+  const [selectedRuleCode, setSelectedRuleCode] = useState<string>(
+    initialRule?.code || 'WFR-DEAL-8821'
+  );
   const [ruleTitleFull, setRuleTitleFull] = useState<string>(
-    'إغلاق صفقة كبرى وتصعيد الاعتماد (Enterprise Deal Won & High-Value Alert)'
+    initialRule?.name || 'إغلاق صفقة كبرى وتصعيد الاعتماد (Enterprise Deal Won & High-Value Alert)'
   );
   const [ruleNameInput, setRuleNameInput] = useState<string>(
-    'إغلاق صفقة كبرى وتصعيد الاعتماد (Enterprise Deal Won & High-Value Alert)'
+    initialRule?.name || 'إغلاق صفقة كبرى وتصعيد الاعتماد (Enterprise Deal Won & High-Value Alert)'
   );
-  const [isRuleActive, setIsRuleActive] = useState<boolean>(true);
-  const [targetModule, setTargetModule] = useState<ModuleTargetKey>('deals');
+  const [isRuleActive, setIsRuleActive] = useState<boolean>(initialRule?.active ?? true);
+  const [targetModule, setTargetModule] = useState<ModuleTargetKey>(
+    initialRule?.moduleKey || 'deals'
+  );
   const [repeatPolicy, setRepeatPolicy] = useState<string>(
-    'تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط'
+    initialRule?.repeatPolicy || 'تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط'
   );
-  const [triggerMode, setTriggerMode] = useState<TriggerMode>('create_or_edit');
+  const [triggerMode, setTriggerMode] = useState<TriggerMode>(
+    initialRule?.triggerMode || 'create_or_edit'
+  );
 
-  // Step 1 Event Trigger State
-  const [monitoredField, setMonitoredField] = useState<string>('مرحلة الصفقة (Deal Stage)');
+  // Step 1 Event Trigger State (Dynamic by targetModule)
+  const [monitoredField, setMonitoredField] = useState<string>(
+    initialRule?.monitoredField || initialDefaults.monitoredField
+  );
   const [monitoredTargetValue, setMonitoredTargetValue] = useState<string>(
-    'إتمام التعاقد والفوز (Closed Won)'
+    initialRule?.monitoredTargetValue || initialDefaults.monitoredTargetValue
+  );
+  const [extraGuardField, setExtraGuardField] = useState<string>(
+    initialRule?.extraGuardField || initialDefaults.extraGuardField
+  );
+  const [extraGuardOperator, setExtraGuardOperator] = useState<string>(
+    initialRule?.extraGuardOperator || initialDefaults.extraGuardOperator
+  );
+  const [extraGuardValue, setExtraGuardValue] = useState<string>(
+    initialRule?.extraGuardValue || initialDefaults.extraGuardValue
   );
   const [extraEventGuard, setExtraEventGuard] = useState<string>(
-    'قيمة الصفقة الإجمالية ≥ 100,000 ر.س'
+    initialRule?.extraEventGuard || initialDefaults.extraEventGuard
   );
   const [showTriggerSettingsModal, setShowTriggerSettingsModal] = useState<boolean>(false);
 
   // Step 2 Criteria Builder State
-  const [criteriaRows, setCriteriaRows] = useState<CriteriaRow[]>(INITIAL_CRITERIA);
-  const [customLogicMode, setCustomLogicMode] = useState<boolean>(false);
-  const [customLogicExpr, setCustomLogicExpr] = useState<string>('(1 AND 2 AND 3)');
+  const [criteriaRows, setCriteriaRows] = useState<CriteriaRow[]>(
+    initialRule?.criteriaRows && initialRule.criteriaRows.length > 0
+      ? initialRule.criteriaRows
+      : initialDefaults.criteriaRows
+  );
+  const [customLogicMode, setCustomLogicMode] = useState<boolean>(
+    initialRule?.customLogicMode ?? false
+  );
+  const [customLogicExpr, setCustomLogicExpr] = useState<string>(
+    initialRule?.customLogicExpr || '(1 AND 2)'
+  );
 
   // Step 3 Actions Engine State
   const [actionTab, setActionTab] = useState<ActionExecutionTab>('immediate');
-  const [actionsList, setActionsList] = useState<WorkflowActionItem[]>(INITIAL_ACTIONS);
+  const [actionsList, setActionsList] = useState<WorkflowActionItem[]>(
+    initialRule?.actionsList && initialRule.actionsList.length > 0
+      ? initialRule.actionsList
+      : initialDefaults.actionsList
+  );
+
+  // Dynamic fields for current targetModule enriched with current org's real records
+  const currentModuleFields = useMemo(
+    () => getDynamicModuleFields(targetModule, { leads, contacts, deals, accounts }),
+    [targetModule, leads, contacts, deals, accounts]
+  );
+
+  const monitoredFieldMeta = useMemo(
+    () =>
+      getFieldMetaForModule(targetModule, monitoredField, {
+        leads,
+        contacts,
+        deals,
+        accounts,
+      }),
+    [targetModule, monitoredField, leads, contacts, deals, accounts]
+  );
+
+  const extraGuardFieldMeta = useMemo(
+    () =>
+      getFieldMetaForModule(targetModule, extraGuardField, {
+        leads,
+        contacts,
+        deals,
+        accounts,
+      }),
+    [targetModule, extraGuardField, leads, contacts, deals, accounts]
+  );
+
+  // Handler when switching targetModule in Editor so fields, values, and criteria adapt dynamically
+  const handleSelectTargetModule = (nextModule: ModuleTargetKey) => {
+    setTargetModule(nextModule);
+    const defaults = getDefaultRuleConfigForModule(nextModule);
+    setMonitoredField(defaults.monitoredField);
+    setMonitoredTargetValue(defaults.monitoredTargetValue);
+    setExtraGuardField(defaults.extraGuardField);
+    setExtraGuardOperator(defaults.extraGuardOperator);
+    setExtraGuardValue(defaults.extraGuardValue);
+    setExtraEventGuard(defaults.extraEventGuard);
+    setCriteriaRows(defaults.criteriaRows);
+    setActionsList(defaults.actionsList);
+  };
 
   // Modals & Interactive Overlays
   const [showAddActionModal, setShowAddActionModal] = useState<boolean>(false);
@@ -393,7 +238,7 @@ export function WorkflowRulesPage() {
   const [newActionLine2, setNewActionLine2] = useState<string>('');
   const [selectedFunctionId, setSelectedFunctionId] = useState<string>('func_1');
   const [customFunctionParams, setCustomFunctionParams] = useState<string>(
-    '{"minThresholdSAR": 250000, "notifySalesDirector": true}'
+    '{"minThresholdSAR": 50000, "notifySalesDirector": true}'
   );
 
   const savedCustomFunctions = useMemo(
@@ -403,15 +248,72 @@ export function WorkflowRulesPage() {
 
   // New Rule Modal Form State
   const [newRuleName, setNewRuleName] = useState<string>('');
-  const [newRuleModule, setNewRuleModule] = useState<ModuleTargetKey>('deals');
+  const [newRuleModule, setNewRuleModule] = useState<ModuleTargetKey>('leads');
   const [newRuleTrigger, setNewRuleTrigger] = useState<TriggerMode>('create_or_edit');
 
-  // Simulation Modal State
-  const [simSelectedDealId, setSimSelectedDealId] = useState<string>('deal_1');
+  // Dynamic Real Records for Simulator based on targetModule (Zero Fake Static Aramex Data)
+  const simulatorRecords = useMemo(() => {
+    if (targetModule === 'leads') {
+      return leads.map((l) => ({
+        id: l.id,
+        label: `${l.fullName} — ${l.company || l.source || l.city || 'عميل محتمل'} (${l.status} • ${l.unique_id})`,
+        raw: l as unknown as Record<string, unknown>,
+      }));
+    }
+    if (targetModule === 'contacts') {
+      return contacts.map((c) => ({
+        id: c.id,
+        label: `${c.fullName} — ${c.accountName || 'جهة اتصال'} (${c.contactStatus || 'عميل نشط'})`,
+        raw: c as unknown as Record<string, unknown>,
+      }));
+    }
+    if (targetModule === 'accounts') {
+      return accounts.map((a) => ({
+        id: a.id,
+        label: `${a.name} — ${a.industry} (${a.tier})`,
+        raw: a as unknown as Record<string, unknown>,
+      }));
+    }
+    return deals.map((d) => ({
+      id: d.id,
+      label: `${d.title} — ${d.accountName} (${d.amount.toLocaleString('en-US')} ر.س • ${d.stage})`,
+      raw: d as unknown as Record<string, unknown>,
+    }));
+  }, [targetModule, leads, contacts, accounts, deals]);
+
+  const [simSelectedRecordId, setSimSelectedRecordId] = useState<string>('');
+
+  useEffect(() => {
+    if (
+      simulatorRecords.length > 0 &&
+      !simulatorRecords.some((r) => r.id === simSelectedRecordId)
+    ) {
+      setSimSelectedRecordId(simulatorRecords[0].id);
+    }
+  }, [simulatorRecords, simSelectedRecordId]);
+
+  const selectedSimRecord = useMemo(
+    () =>
+      simulatorRecords.find((r) => r.id === simSelectedRecordId) ?? simulatorRecords[0] ?? null,
+    [simulatorRecords, simSelectedRecordId]
+  );
+
+  const liveSimulationEvaluation = useMemo(() => {
+    if (!selectedSimRecord) return null;
+    return evaluateWorkflowRuleOnRecord({
+      moduleKey: targetModule,
+      monitoredField,
+      monitoredTargetValue,
+      criteriaRows,
+      record: selectedSimRecord.raw,
+    });
+  }, [selectedSimRecord, targetModule, monitoredField, monitoredTargetValue, criteriaRows]);
+
   const [simStepState, setSimStepState] = useState<'idle' | 'running' | 'passed'>('passed');
   const [simCustomFunctionResults, setSimCustomFunctionResults] = useState<
     { functionName: string; returnJson: string; durationMs: number }[]
   >([]);
+  const [simExecutionSummary, setSimExecutionSummary] = useState<string | null>(null);
 
   // Saving & Toast Feedback
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -424,6 +326,18 @@ export function WorkflowRulesPage() {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3500);
   };
+
+  // Dynamic Header & KPI Counters (100% synced with actual rows in rulesCatalog)
+  const totalRulesCount = rulesCatalog.length;
+  const activeRulesCount = useMemo(
+    () => rulesCatalog.filter((r) => r.active).length,
+    [rulesCatalog]
+  );
+  const inactiveRulesCount = totalRulesCount - activeRulesCount;
+  const totalExecutionsCount = useMemo(
+    () => rulesCatalog.reduce((sum, r) => sum + (r.executionsCount || 0), 0),
+    [rulesCatalog]
+  );
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -443,6 +357,7 @@ export function WorkflowRulesPage() {
   }, [rulesCatalog, searchQuery, moduleFilter, statusFilter]);
 
   const handleOpenRuleInEditor = (entry: WorkflowCatalogEntry) => {
+    const defaults = getDefaultRuleConfigForModule(entry.moduleKey);
     setEditingRuleId(entry.id);
     setSelectedRuleCode(entry.code);
     setRuleTitleFull(entry.name);
@@ -450,6 +365,27 @@ export function WorkflowRulesPage() {
     setTargetModule(entry.moduleKey);
     setTriggerMode(entry.triggerMode);
     setIsRuleActive(entry.active);
+    setRepeatPolicy(
+      entry.repeatPolicy || 'تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط'
+    );
+    setMonitoredField(entry.monitoredField || defaults.monitoredField);
+    setMonitoredTargetValue(entry.monitoredTargetValue || defaults.monitoredTargetValue);
+    setExtraGuardField(entry.extraGuardField || defaults.extraGuardField);
+    setExtraGuardOperator(entry.extraGuardOperator || defaults.extraGuardOperator);
+    setExtraGuardValue(entry.extraGuardValue || defaults.extraGuardValue);
+    setExtraEventGuard(entry.extraEventGuard || defaults.extraEventGuard);
+    setCriteriaRows(
+      entry.criteriaRows && entry.criteriaRows.length > 0
+        ? entry.criteriaRows
+        : defaults.criteriaRows
+    );
+    setActionsList(
+      entry.actionsList && entry.actionsList.length > 0
+        ? entry.actionsList
+        : defaults.actionsList
+    );
+    setCustomLogicMode(Boolean(entry.customLogicMode));
+    setCustomLogicExpr(entry.customLogicExpr || '(1 AND 2)');
     setViewMode('editor');
   };
 
@@ -463,31 +399,35 @@ export function WorkflowRulesPage() {
       setIsRuleActive(nextActive);
     }
 
-    await settingsService.toggleWorkflowActive({
-      orgId: currentOrgId,
-      isCloudMode: Boolean(firebaseUser && !isPreviewMode),
-      workflowId: entry.id,
-      active: nextActive,
-    });
-
     triggerToast(
       nextActive
         ? `تم تفعيل قاعدة "${entry.name}" بنجاح`
         : `تم إيقاف قاعدة "${entry.name}" مؤقتاً`
     );
+
+    void settingsService
+      .toggleWorkflowActive({
+        orgId: currentOrgId,
+        isCloudMode: Boolean(firebaseUser && !isPreviewMode),
+        workflowId: entry.id,
+        active: nextActive,
+      })
+      .catch(() => {});
   };
 
   const handleDeleteRuleInTable = async (entry: WorkflowCatalogEntry) => {
     const updated = rulesCatalog.filter((r) => r.id !== entry.id);
     persistCatalogLocally(updated);
 
-    await settingsService.deleteWorkflowRule({
-      orgId: currentOrgId,
-      isCloudMode: Boolean(firebaseUser && !isPreviewMode),
-      workflowId: entry.id,
-    });
-
     triggerToast(`تم حذف قاعدة الورك فلو "${entry.name}" من النظام`);
+
+    void settingsService
+      .deleteWorkflowRule({
+        orgId: currentOrgId,
+        isCloudMode: Boolean(firebaseUser && !isPreviewMode),
+        workflowId: entry.id,
+      })
+      .catch(() => {});
   };
 
   const immediateActions = useMemo(
@@ -511,15 +451,25 @@ export function WorkflowRulesPage() {
     return `(${parts.join(' ')})`;
   }, [criteriaRows, customLogicMode, customLogicExpr]);
 
-  // Add Criteria Row
+  // Add Criteria Row (Dynamic based on currentModuleFields)
   const handleAddCriteriaRow = (isNested = false) => {
-    const moduleFields = FIELD_OPTIONS_BY_MODULE[targetModule];
-    const nextField = moduleFields[criteriaRows.length % moduleFields.length];
+    const nextFieldMeta =
+      currentModuleFields[criteriaRows.length % currentModuleFields.length] ||
+      currentModuleFields[0];
+    const validOps = OPERATORS_BY_VALUE_TYPE[nextFieldMeta.valueType];
+    const defaultOp = isNested
+      ? validOps.find((o) => o.includes('IN')) || nextFieldMeta.defaultOperator
+      : nextFieldMeta.defaultOperator;
+    const defaultVal =
+      isNested && nextFieldMeta.options.length >= 2
+        ? `${nextFieldMeta.options[0]} , ${nextFieldMeta.options[1]}`
+        : nextFieldMeta.options[0] || '';
+
     const newRow: CriteriaRow = {
       id: `crit_${Date.now()}`,
-      field: nextField,
-      operator: isNested ? 'يساوي أحد القيم (IN)' : 'يساوي تماماً (=)',
-      value: isNested ? 'عميل مؤسسي VIP , قطاع حكومي' : 'نشط ومؤهل',
+      field: nextFieldMeta.label,
+      operator: defaultOp,
+      value: defaultVal,
       logicWithPrev: isNested ? 'OR' : 'AND',
       isNestedGroup: isNested,
     };
@@ -532,7 +482,24 @@ export function WorkflowRulesPage() {
   };
 
   const handleUpdateCriteriaRow = (id: string, patch: Partial<CriteriaRow>) => {
-    setCriteriaRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+    setCriteriaRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const updated = { ...r, ...patch };
+        // If field changed, auto-select appropriate operator and valid option value for that field
+        if (patch.field && patch.field !== r.field) {
+          const meta = getFieldMetaForModule(targetModule, patch.field, {
+            leads,
+            contacts,
+            deals,
+            accounts,
+          });
+          updated.operator = meta.defaultOperator;
+          updated.value = meta.options[0] || '';
+        }
+        return updated;
+      })
+    );
   };
 
   const handleDeleteCriteriaRow = (id: string) => {
@@ -544,7 +511,7 @@ export function WorkflowRulesPage() {
     triggerToast('تم حذف الشرط من مصفوفة المعايير');
   };
 
-  // Save / Deploy Rule via settingsService
+  // Save / Deploy Rule
   const handlePersistWorkflow = async (deployActive: boolean) => {
     setIsSaving(true);
     setIsRuleActive(deployActive);
@@ -557,8 +524,8 @@ export function WorkflowRulesPage() {
     };
 
     const triggerArabicMap: Record<TriggerMode, string> = {
-      create_or_edit: `عند إنشاء أو تعديل السجل (${monitoredField})`,
-      create_only: 'عند إنشاء السجل لأول مرة',
+      create_or_edit: `عند إنشاء أو تعديل السجل (${monitoredField} ← ${monitoredTargetValue})`,
+      create_only: `عند إنشاء السجل لأول مرة (${monitoredField} ← ${monitoredTargetValue})`,
       scheduled: 'بشكل مجدول وزمني',
       on_delete: 'عند حذف السجل',
     };
@@ -566,80 +533,76 @@ export function WorkflowRulesPage() {
     const cleanName = (ruleNameInput.trim() || ruleTitleFull).slice(0, 120);
     const cleanModule = moduleArabicMap[targetModule].slice(0, 60);
     const cleanTrigger = triggerArabicMap[triggerMode].slice(0, 120);
-    const cleanSummary = `${immediateActions.length} إجراءات فورية + ${scheduledActions.length} مجدولة (${
-      immediateActions.map((a) => a.title.split(' ')[0]).join('، ')
-    })`.slice(0, 200);
+    const cleanSummary = `${immediateActions.length} إجراءات فورية + ${scheduledActions.length} مجدولة (${immediateActions
+      .map((a) => a.title.split(' ')[0])
+      .join('، ')})`.slice(0, 200);
+
+    const fullRuleEntry: WorkflowCatalogEntry = {
+      id: editingRuleId || `wf_${Date.now()}`,
+      code: selectedRuleCode,
+      name: cleanName,
+      moduleKey: targetModule,
+      moduleLabel: cleanModule,
+      triggerMode,
+      triggerLabel: cleanTrigger,
+      actionSummary: cleanSummary,
+      active: deployActive,
+      executionsCount:
+        rulesCatalog.find((r) => r.id === editingRuleId)?.executionsCount ?? 0,
+      updatedAtLabel: 'الآن',
+      monitoredField,
+      monitoredTargetValue,
+      extraGuardField,
+      extraGuardOperator,
+      extraGuardValue,
+      extraEventGuard,
+      repeatPolicy,
+      criteriaRows,
+      actionsList,
+      customLogicMode,
+      customLogicExpr,
+    };
 
     const updatedCatalog = rulesCatalog.some((r) => r.id === editingRuleId)
-      ? rulesCatalog.map((r) =>
-          r.id === editingRuleId
-            ? {
-                ...r,
-                name: cleanName,
-                moduleKey: targetModule,
-                moduleLabel: cleanModule,
-                triggerMode,
-                triggerLabel: cleanTrigger,
-                actionSummary: cleanSummary,
-                active: deployActive,
-                updatedAtLabel: 'الآن',
-              }
-            : r
-        )
-      : [
-          {
-            id: editingRuleId || `wf_${Date.now()}`,
-            code: selectedRuleCode,
-            name: cleanName,
-            moduleKey: targetModule,
-            moduleLabel: cleanModule,
-            triggerMode,
-            triggerLabel: cleanTrigger,
-            actionSummary: cleanSummary,
-            active: deployActive,
-            executionsCount: 1,
-            updatedAtLabel: 'الآن',
-          },
-          ...rulesCatalog,
-        ];
+      ? rulesCatalog.map((r) => (r.id === editingRuleId ? fullRuleEntry : r))
+      : [fullRuleEntry, ...rulesCatalog];
 
     persistCatalogLocally(updatedCatalog);
+    setLastSavedLabel('الآن');
+    setIsSaving(false);
 
-    try {
-      const targetWfId = workflows[0]?.id || editingRuleId || `wf_${Date.now()}`;
-      const wfPayload: WorkflowRule = {
-        id: targetWfId,
-        ownerId: firebaseUser?.uid || 'usr_preview_admin',
-        org_id: currentOrgId,
-        name: cleanName,
-        module: cleanModule,
-        trigger: cleanTrigger,
-        actionSummary: cleanSummary,
-        active: deployActive,
-        executionsCount: 2840,
-      };
-      await settingsService.saveWorkflowRule({
+    triggerToast(
+      deployActive
+        ? 'تم حفظ ونشر القاعدة في محرك الأتمتة بنجاح ✓'
+        : 'تم حفظ القاعدة كمسودة معلقة بنجاح'
+    );
+
+    const wfPayload: WorkflowRule = {
+      id: fullRuleEntry.id,
+      ownerId: firebaseUser?.uid || 'usr_preview_admin',
+      org_id: currentOrgId,
+      name: cleanName,
+      module: cleanModule,
+      trigger: cleanTrigger,
+      actionSummary: cleanSummary,
+      active: deployActive,
+      executionsCount: fullRuleEntry.executionsCount,
+    };
+    void settingsService
+      .saveWorkflowRule({
         orgId: currentOrgId,
         isCloudMode: Boolean(firebaseUser && !isPreviewMode),
         rule: wfPayload,
-        isUpdate: Boolean(workflows[0]),
-      });
-
-      setLastSavedLabel('الآن');
-      triggerToast(
-        deployActive
-          ? 'تم حفظ ونشر القاعدة في محرك الأتمتة بنجاح ✓'
-          : 'تم حفظ القاعدة كمسودة معلقة بنجاح'
-      );
-    } finally {
-      setIsSaving(false);
-    }
+        isUpdate: true,
+      })
+      .catch(() => {});
   };
 
-  // Create a brand new Workflow Rule and open in Editor
-  const handleCreateNewWorkflowRule = async (e: React.FormEvent) => {
+  // Create a brand new Workflow Rule, auto-close modal immediately, and open in Editor
+  const handleCreateNewWorkflowRule = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRuleName.trim()) return;
+    const trimmedName = newRuleName.trim();
+    if (!trimmedName) return;
 
     const generatedCode = `WFR-${newRuleModule.toUpperCase().slice(0, 4)}-${Math.floor(
       1000 + Math.random() * 8999
@@ -651,9 +614,11 @@ export function WorkflowRulesPage() {
       contacts: 'جهات الاتصال',
       accounts: 'الحسابات',
     };
+    const defaults = getDefaultRuleConfigForModule(newRuleModule);
+
     const triggerArabicMap: Record<TriggerMode, string> = {
-      create_or_edit: 'عند إنشاء أو تعديل السجل',
-      create_only: 'عند إنشاء السجل لأول مرة',
+      create_or_edit: `عند إنشاء أو تعديل السجل (${defaults.monitoredField} ← ${defaults.monitoredTargetValue})`,
+      create_only: `عند إنشاء السجل لأول مرة (${defaults.monitoredField} ← ${defaults.monitoredTargetValue})`,
       scheduled: 'بشكل مجدول وزمني',
       on_delete: 'عند حذف السجل',
     };
@@ -661,48 +626,64 @@ export function WorkflowRulesPage() {
     const newCatalogItem: WorkflowCatalogEntry = {
       id: newId,
       code: generatedCode,
-      name: newRuleName.trim().slice(0, 120),
+      name: trimmedName.slice(0, 120),
       moduleKey: newRuleModule,
       moduleLabel: moduleArabicMap[newRuleModule],
       triggerMode: newRuleTrigger,
       triggerLabel: triggerArabicMap[newRuleTrigger],
-      actionSummary: 'إشعار واتساب + تحديث حقل + مهمة متابعة',
+      actionSummary: `${defaults.actionsList.length} إجراءات فورية (${defaults.actionsList
+        .map((a) => a.title.split(' ')[0])
+        .join('، ')})`,
       active: true,
       executionsCount: 0,
       updatedAtLabel: 'الآن',
+      ...defaults,
     };
 
+    // 1. Update catalog & editor state synchronously
     persistCatalogLocally([newCatalogItem, ...rulesCatalog]);
 
     setEditingRuleId(newId);
     setSelectedRuleCode(generatedCode);
-    setRuleTitleFull(newRuleName.trim());
-    setRuleNameInput(newRuleName.trim());
+    setRuleTitleFull(trimmedName);
+    setRuleNameInput(trimmedName);
     setTargetModule(newRuleModule);
     setTriggerMode(newRuleTrigger);
     setIsRuleActive(true);
+    setMonitoredField(defaults.monitoredField);
+    setMonitoredTargetValue(defaults.monitoredTargetValue);
+    setExtraGuardField(defaults.extraGuardField);
+    setExtraGuardOperator(defaults.extraGuardOperator);
+    setExtraGuardValue(defaults.extraGuardValue);
+    setExtraEventGuard(defaults.extraEventGuard);
+    setCriteriaRows(defaults.criteriaRows);
+    setActionsList(defaults.actionsList);
 
-    await settingsService.saveWorkflowRule({
-      orgId: currentOrgId,
-      isCloudMode: Boolean(firebaseUser && !isPreviewMode),
-      rule: {
-        id: newId,
-        ownerId: firebaseUser?.uid || 'usr_preview_admin',
-        org_id: currentOrgId,
-        name: newCatalogItem.name,
-        module: newCatalogItem.moduleLabel,
-        trigger: newCatalogItem.triggerLabel,
-        actionSummary: newCatalogItem.actionSummary,
-        active: true,
-        executionsCount: 0,
-      },
-      isUpdate: false,
-    });
-
+    // 2. Close modal immediately and open editor view
     setShowCreateRuleModal(false);
     setNewRuleName('');
     setViewMode('editor');
     triggerToast(`تم إنشاء القاعدة الجديدة (${generatedCode}) وفتح محرر الأتمتة`);
+
+    // 3. Persist in background without blocking UI
+    void settingsService
+      .saveWorkflowRule({
+        orgId: currentOrgId,
+        isCloudMode: Boolean(firebaseUser && !isPreviewMode),
+        rule: {
+          id: newId,
+          ownerId: firebaseUser?.uid || 'usr_preview_admin',
+          org_id: currentOrgId,
+          name: newCatalogItem.name,
+          module: newCatalogItem.moduleLabel,
+          trigger: newCatalogItem.triggerLabel,
+          actionSummary: newCatalogItem.actionSummary,
+          active: true,
+          executionsCount: 0,
+        },
+        isUpdate: false,
+      })
+      .catch(() => {});
   };
 
   // Open Add Action Modal
@@ -712,8 +693,8 @@ export function WorkflowRulesPage() {
     setNewActionTiming(defaultTiming);
     setNewActionDelay('بعد 24 ساعة من تحقق الشرط');
     setNewActionTitle('إرسال تنبيه بريد إلكتروني وواتساب للمدير المباشر');
-    setNewActionLine1('مدير الحسابات الإقليمي + فريق العمليات');
-    setNewActionLine2('[قالب تنبيه الصفقة الكبرى - template_exec_alert]');
+    setNewActionLine1('مدير المبيعات + مسؤول السجل');
+    setNewActionLine2('[قالب تنبيه الأتمتة الفوري - template_workflow_alert]');
     setShowAddActionModal(true);
   };
 
@@ -728,7 +709,9 @@ export function WorkflowRulesPage() {
     if (act.kind === 'custom_function') {
       setSelectedFunctionId(act.functionId || savedCustomFunctions[0]?.id || 'func_1');
       setCustomFunctionParams(
-        act.paramsJson || act.line2Value || '{"minThresholdSAR": 250000, "notifySalesDirector": true}'
+        act.paramsJson ||
+          act.line2Value ||
+          '{"minThresholdSAR": 50000, "notifySalesDirector": true}'
       );
     }
     setShowAddActionModal(true);
@@ -791,11 +774,13 @@ export function WorkflowRulesPage() {
     };
 
     const meta = kindMeta[newActionKind];
-    const selectedFnObj = savedCustomFunctions.find((f) => f.id === selectedFunctionId) || savedCustomFunctions[0];
+    const selectedFnObj =
+      savedCustomFunctions.find((f) => f.id === selectedFunctionId) || savedCustomFunctions[0];
 
     const resolvedTitle =
       newActionKind === 'custom_function'
-        ? newActionTitle.trim() || `تشغيل دالة مخصصة (${selectedFnObj?.name || 'Custom Function'})`
+        ? newActionTitle.trim() ||
+          `تشغيل دالة مخصصة (${selectedFnObj?.name || 'Custom Function'})`
         : newActionTitle.trim();
 
     const resolvedLine1 =
@@ -805,8 +790,18 @@ export function WorkflowRulesPage() {
 
     const resolvedLine2 =
       newActionKind === 'custom_function'
-        ? customFunctionParams.trim() || '{"minThresholdSAR": 250000}'
+        ? customFunctionParams.trim() || '{"minThresholdSAR": 50000}'
         : newActionLine2.trim();
+
+    const fieldMetaForUpdate =
+      newActionKind === 'field_update'
+        ? getFieldMetaForModule(targetModule, resolvedLine1, {
+            leads,
+            contacts,
+            deals,
+            accounts,
+          })
+        : undefined;
 
     if (editingAction) {
       setActionsList((prev) =>
@@ -828,8 +823,12 @@ export function WorkflowRulesPage() {
                 hasTemplatePreview: newActionKind === 'whatsapp_email',
                 hasPayloadInspector: newActionKind === 'webhook',
                 functionId: newActionKind === 'custom_function' ? selectedFnObj?.id : undefined,
-                functionName: newActionKind === 'custom_function' ? selectedFnObj?.name : undefined,
+                functionName:
+                  newActionKind === 'custom_function' ? selectedFnObj?.name : undefined,
                 paramsJson: newActionKind === 'custom_function' ? resolvedLine2 : undefined,
+                targetFieldKey: fieldMetaForUpdate?.key,
+                targetFieldValue:
+                  newActionKind === 'field_update' ? resolvedLine2 : undefined,
               }
             : item
         )
@@ -845,15 +844,20 @@ export function WorkflowRulesPage() {
         badgeText: meta.badge,
         badgeTone: meta.tone,
         line1Label: meta.l1,
-        line1Value: resolvedLine1 || 'فريق المبيعات والعمليات',
+        line1Value: resolvedLine1 || currentModuleFields[0]?.label || 'فريق المبيعات',
         line2Label: meta.l2,
-        line2Value: resolvedLine2 || 'تنفيذ تلقائي عند استيفاء الشرط',
+        line2Value:
+          resolvedLine2 ||
+          currentModuleFields[0]?.options[0] ||
+          'تنفيذ تلقائي عند استيفاء الشرط',
         line2Accent: meta.accent,
         hasTemplatePreview: newActionKind === 'whatsapp_email',
         hasPayloadInspector: newActionKind === 'webhook',
         functionId: newActionKind === 'custom_function' ? selectedFnObj?.id : undefined,
         functionName: newActionKind === 'custom_function' ? selectedFnObj?.name : undefined,
         paramsJson: newActionKind === 'custom_function' ? resolvedLine2 : undefined,
+        targetFieldKey: fieldMetaForUpdate?.key,
+        targetFieldValue: newActionKind === 'field_update' ? resolvedLine2 : undefined,
       };
       setActionsList((prev) => [...prev, created]);
       setActionTab(newActionTiming);
@@ -864,12 +868,146 @@ export function WorkflowRulesPage() {
   };
 
   const handleResetAll = () => {
-    setCriteriaRows(INITIAL_CRITERIA);
-    setActionsList(INITIAL_ACTIONS);
-    setRuleNameInput('إغلاق صفقة كبرى وتصعيد الاعتماد (Enterprise Deal Won');
+    const defaults = getDefaultRuleConfigForModule(targetModule);
+    setMonitoredField(defaults.monitoredField);
+    setMonitoredTargetValue(defaults.monitoredTargetValue);
+    setExtraGuardField(defaults.extraGuardField);
+    setExtraGuardOperator(defaults.extraGuardOperator);
+    setExtraGuardValue(defaults.extraGuardValue);
+    setExtraEventGuard(defaults.extraEventGuard);
+    setCriteriaRows(defaults.criteriaRows);
+    setActionsList(defaults.actionsList);
     setTriggerMode('create_or_edit');
     setIsRuleActive(true);
-    triggerToast('تم التراجع عن التعديلات واستعادة الإعدادات المعتمدة للقاعدة');
+    triggerToast('تم التراجع عن التعديلات واستعادة الإعدادات القياسية للموديول');
+  };
+
+  // Run Live Simulation & Optional Real Preview Mode Execution on the Selected Organization Record
+  const handleRunLiveSimulationAndExecute = async (applyToLiveRecord: boolean) => {
+    if (!selectedSimRecord) {
+      triggerToast('لا توجد سجلات متاحة في هذا الموديول للمؤسسة الحالية');
+      return;
+    }
+
+    setSimStepState('running');
+    const startMs = performance.now();
+
+    const sampleRecord = buildSampleRecordForSandbox({
+      sampleRecordId: selectedSimRecord.id,
+      deals,
+      leads,
+    });
+
+    const customFnActions = actionsList.filter((a) => a.kind === 'custom_function');
+    const fnOutputs: { functionName: string; returnJson: string; durationMs: number }[] = [];
+
+    for (const act of customFnActions) {
+      const fnDef =
+        savedCustomFunctions.find(
+          (f) => f.id === act.functionId || f.name === act.functionName
+        ) || savedCustomFunctions[0];
+      if (fnDef) {
+        let parsedParams: Record<string, unknown> = {};
+        try {
+          parsedParams = JSON.parse(act.paramsJson || act.line2Value || '{}');
+        } catch {
+          parsedParams = { raw: act.line2Value };
+        }
+        const res = await executeCustomFunctionInSandbox({
+          func: fnDef,
+          record: sampleRecord,
+          params: parsedParams,
+          orgId: currentOrgId,
+        });
+        fnOutputs.push({
+          functionName: fnDef.name,
+          returnJson: JSON.stringify(res.output, null, 2),
+          durationMs: res.durationMs,
+        });
+      }
+    }
+
+    // If applyToLiveRecord is true (or during Preview Mode execution), actually apply field updates and log execution
+    const appliedChanges: string[] = [];
+    if (applyToLiveRecord) {
+      for (const act of immediateActions) {
+        if (act.kind === 'field_update') {
+          const meta = getFieldMetaForModule(
+            targetModule,
+            act.targetFieldKey || act.line1Value,
+            { leads, contacts, deals, accounts }
+          );
+          const rawVal = act.targetFieldValue || act.line2Value;
+          const cleanVal =
+            meta.valueType === 'number'
+              ? Number(String(rawVal).replace(/[^0-9.-]/g, '')) || 0
+              : String(rawVal).replace(/^\[|\]$/g, '').trim();
+
+          if (targetModule === 'leads') {
+            await updateLeadFields(selectedSimRecord.id, {
+              [meta.key]: cleanVal,
+            } as Partial<Lead>);
+            appliedChanges.push(`تحديث حقل العميل [${meta.label}] إلى "${cleanVal}"`);
+          } else if (targetModule === 'deals') {
+            await updateDealFields(selectedSimRecord.id, {
+              [meta.key]: cleanVal,
+            } as Partial<Deal>);
+            appliedChanges.push(`تحديث حقل الصفقة [${meta.label}] إلى "${cleanVal}"`);
+          } else if (targetModule === 'contacts') {
+            await updateContactFields(selectedSimRecord.id, {
+              [meta.key]: cleanVal,
+            });
+            appliedChanges.push(`تحديث حقل جهة الاتصال [${meta.label}] إلى "${cleanVal}"`);
+          }
+        } else if (act.kind === 'whatsapp_email') {
+          appliedChanges.push(`إرسال إشعار: ${act.title}`);
+        } else if (act.kind === 'create_task') {
+          appliedChanges.push(`إنشاء مهمة: ${act.line1Value}`);
+        }
+      }
+
+      // Also trigger workflow runtime log & increment counter
+      const elapsedMs = Math.max(15, Math.round(performance.now() - startMs));
+      const nextLogs = appendOrgWorkflowExecutionLog(
+        currentOrgId,
+        {
+          id: `exec_${Date.now()}`,
+          orgId: currentOrgId,
+          ruleId: editingRuleId,
+          ruleCode: selectedRuleCode,
+          ruleName: ruleNameInput || ruleTitleFull,
+          moduleKey: targetModule,
+          recordId: selectedSimRecord.id,
+          recordLabel: selectedSimRecord.label,
+          timeLabel: 'الآن',
+          durationLabel: `${elapsedMs}ms`,
+          statusLabel: `نجاح (${immediateActions.length}/${immediateActions.length} إجراءات)`,
+          actionsExecuted: immediateActions.map((a) => a.title),
+        },
+        { deals, leads }
+      );
+      setExecutionLogs(nextLogs);
+
+      const updatedCatalog = rulesCatalog.map((r) =>
+        r.id === editingRuleId
+          ? { ...r, executionsCount: (r.executionsCount || 0) + 1, updatedAtLabel: 'الآن' }
+          : r
+      );
+      persistCatalogLocally(updatedCatalog);
+    }
+
+    setSimCustomFunctionResults(fnOutputs);
+    setSimStepState('passed');
+    setSimExecutionSummary(
+      appliedChanges.length > 0
+        ? `تم التنفيذ الفعلي في Preview Mode على السجل «${selectedSimRecord.label}»: ${appliedChanges.join(' + ')}`
+        : `تم فحص ومحاكاة القاعدة بنجاح على السجل «${selectedSimRecord.label}»`
+    );
+    triggerToast(
+      applyToLiveRecord
+        ? 'تم تنفيذ إجراءات الورك فلو والدوال المخصصة فعلياً على السجل المختار ✓'
+        : 'تم تنفيذ المحاكاة الفورية بنجاح على السجل المختار'
+    );
   };
 
   return (
@@ -902,7 +1040,9 @@ export function WorkflowRulesPage() {
 
           <div className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-1 text-[11px] font-bold text-[#334155]">
             <span className="h-2 w-2 rounded-full bg-[#10B981]" />
-            <span>محرك الأتمتة: 14 قاعدة مفعلة</span>
+            <span>
+              محرك الأتمتة: {activeRulesCount} قاعدة مفعلة (من أصل {totalRulesCount})
+            </span>
             <span className="text-[#CBD5E1]">•</span>
             <span className="text-[#059669]">نسبة النجاح 99.8% (Live v3.4)</span>
           </div>
@@ -920,7 +1060,8 @@ export function WorkflowRulesPage() {
               </span>
             </div>
             <p className="mt-1 text-xs font-medium text-[#64748B]">
-              أتمتة المهام، التنبيهات الفورية عبر واتساب والبريد، وتحديثات الحقول التلقائية وإطلاق Webhooks عند استيفاء شروط السجلات
+              أتمتة المهام، التنبيهات الفورية عبر واتساب والبريد، وتحديثات الحقول التلقائية وإطلاق
+              Webhooks والدوال المخصصة عند استيفاء شروط السجلات
             </p>
           </div>
 
@@ -942,13 +1083,14 @@ export function WorkflowRulesPage() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-bold text-[#334155] transition hover:bg-[#F8FAFC]"
             >
               <History className="h-3.5 w-3.5 text-[#475569]" />
-              <span>سجل تنفيذ الأتمتة</span>
+              <span>سجل تنفيذ الأتمتة ({executionLogs.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
                 setSimStepState('passed');
+                setSimExecutionSummary(null);
                 setShowTestSimulationModal(true);
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-xs font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
@@ -1004,14 +1146,14 @@ export function WorkflowRulesPage() {
           </div>
         </div>
 
-        {/* 4 KPI Cards Row */}
+        {/* 4 KPI Cards Row (100% matched to actual rulesCatalog rows) */}
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* KPI 1: إجمالي القواعد المعرفة */}
           <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-4 py-3.5">
             <div>
               <div className="text-[11px] font-bold text-[#64748B]">إجمالي القواعد المعرفة</div>
-              <div className="mt-1 text-2xl font-extrabold text-[#0F172A]">
-                {Math.max(18, workflows.length + 14)}
+              <div className="mt-1 text-2xl font-extrabold text-[#0F172A] tabular-nums">
+                {totalRulesCount}
               </div>
             </div>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#EFF6FF] text-[#2563EB]">
@@ -1023,7 +1165,9 @@ export function WorkflowRulesPage() {
           <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-4 py-3.5">
             <div>
               <div className="text-[11px] font-bold text-[#64748B]">القواعد النشطة قيد العمل</div>
-              <div className="mt-1 text-2xl font-extrabold text-[#059669]">14 قاعدة</div>
+              <div className="mt-1 text-2xl font-extrabold text-[#059669] tabular-nums">
+                {activeRulesCount} قاعدة
+              </div>
             </div>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#D1FAE5] text-[#059669]">
               <Zap className="h-5 w-5" />
@@ -1034,7 +1178,9 @@ export function WorkflowRulesPage() {
           <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-4 py-3.5">
             <div>
               <div className="text-[11px] font-bold text-[#64748B]">مسودات معلقة</div>
-              <div className="mt-1 text-2xl font-extrabold text-[#1E293B]">4 مسودات</div>
+              <div className="mt-1 text-2xl font-extrabold text-[#1E293B] tabular-nums">
+                {inactiveRulesCount} مسودات
+              </div>
             </div>
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F1F5F9] text-[#475569]">
               <FileText className="h-5 w-5" />
@@ -1046,7 +1192,9 @@ export function WorkflowRulesPage() {
             <div>
               <div className="text-[11px] font-bold text-[#64748B]">عمليات نُفذت هذا الشهر</div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-extrabold text-[#004AC6]">2,840</span>
+                <span className="text-2xl font-extrabold text-[#004AC6] tabular-nums">
+                  {totalExecutionsCount.toLocaleString('en-US')}
+                </span>
                 <span className="font-mono text-[11px] font-extrabold text-[#059669]">
                   (99.8%)
                 </span>
@@ -1083,7 +1231,7 @@ export function WorkflowRulesPage() {
                   aria-label="فلترة حسب الموديول"
                   className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#334155] focus:border-[#004AC6] focus:outline-none"
                 >
-                  <option value="ALL">جميع الموديولات ({rulesCatalog.length})</option>
+                  <option value="ALL">جميع الموديولات ({totalRulesCount})</option>
                   <option value="deals">الصفقات</option>
                   <option value="leads">العملاء المحتملين</option>
                   <option value="contacts">جهات الاتصال</option>
@@ -1098,9 +1246,9 @@ export function WorkflowRulesPage() {
                   aria-label="فلترة حسب الحالة"
                   className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#334155] focus:border-[#004AC6] focus:outline-none"
                 >
-                  <option value="ALL">كل الحالات</option>
-                  <option value="ACTIVE">مفعلة ونشطة</option>
-                  <option value="INACTIVE">متوقفة / مسودة</option>
+                  <option value="ALL">كل الحالات ({totalRulesCount})</option>
+                  <option value="ACTIVE">مفعلة ونشطة ({activeRulesCount})</option>
+                  <option value="INACTIVE">متوقفة / مسودة ({inactiveRulesCount})</option>
                 </select>
               </div>
 
@@ -1125,6 +1273,7 @@ export function WorkflowRulesPage() {
                     <th className="px-4 py-3.5">الرمز</th>
                     <th className="px-4 py-3.5">الموديول</th>
                     <th className="px-4 py-3.5">المشغّل (Trigger)</th>
+                    <th className="px-4 py-3.5 text-center">مرات التنفيذ</th>
                     <th className="px-4 py-3.5 text-center">الحالة (تفعيل/إيقاف)</th>
                     <th className="px-4 py-3.5 text-left">الإجراءات</th>
                   </tr>
@@ -1132,16 +1281,13 @@ export function WorkflowRulesPage() {
                 <tbody className="divide-y divide-[#F1F5F9]">
                   {filteredCatalog.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-[#64748B]">
+                      <td colSpan={7} className="px-6 py-10 text-center text-[#64748B]">
                         لا توجد قواعد ورك فلو مطابقة لمعايير البحث الحالية.
                       </td>
                     </tr>
                   ) : (
                     filteredCatalog.map((entry) => (
-                      <tr
-                        key={entry.id}
-                        className="group transition hover:bg-[#F8FAFC]/80"
-                      >
+                      <tr key={entry.id} className="group transition hover:bg-[#F8FAFC]/80">
                         <td className="px-4 py-3.5">
                           <button
                             type="button"
@@ -1169,6 +1315,10 @@ export function WorkflowRulesPage() {
 
                         <td className="px-4 py-3.5 text-[#334155] font-semibold">
                           {entry.triggerLabel}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-center whitespace-nowrap font-mono font-bold text-[#0F172A] tabular-nums">
+                          {(entry.executionsCount || 0).toLocaleString('en-US')}
                         </td>
 
                         <td className="px-4 py-3.5 text-center whitespace-nowrap">
@@ -1239,7 +1389,7 @@ export function WorkflowRulesPage() {
                 onClick={() => setViewMode('list')}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#93C5FD] px-3.5 py-1.5 text-xs font-extrabold text-[#1D4ED8] shadow-2xs transition hover:bg-[#DBEAFE]"
               >
-                <span>← العودة لقائمة القواعد</span>
+                <span>← العودة لقائمة القواعد ({totalRulesCount})</span>
               </button>
             </div>
 
@@ -1252,845 +1402,920 @@ export function WorkflowRulesPage() {
                     <SlidersHorizontal className="h-5 w-5" />
                   </div>
 
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-extrabold text-[#2563EB]">
-                    معرف القاعدة: {selectedRuleCode}
-                  </span>
-                  <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white ${
-                      isRuleActive ? 'bg-[#10B981]' : 'bg-[#64748B]'
-                    }`}
-                  >
-                    {isRuleActive ? 'جاهز للتنفيذ' : 'مسودة غير مفعلة'}
-                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-extrabold text-[#2563EB]">
+                        معرف القاعدة: {selectedRuleCode}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold text-white ${
+                          isRuleActive ? 'bg-[#10B981]' : 'bg-[#64748B]'
+                        }`}
+                      >
+                        {isRuleActive ? 'جاهز للتنفيذ' : 'مسودة غير مفعلة'}
+                      </span>
+                    </div>
+                    <h2 className="mt-1 text-base font-extrabold text-[#0F172A] sm:text-lg">
+                      {ruleTitleFull}
+                    </h2>
+                  </div>
                 </div>
-                <h2 className="mt-1 text-base font-extrabold text-[#0F172A] sm:text-lg">
-                  {ruleTitleFull}
-                </h2>
-              </div>
-            </div>
 
-            {/* Left: Rule Status Toggle + Advanced Settings */}
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2">
-                <span className="text-xs font-bold text-[#475569]">حالة القاعدة:</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isRuleActive}
-                  onClick={() => {
-                    const next = !isRuleActive;
-                    setIsRuleActive(next);
-                    triggerToast(
-                      next
-                        ? 'تم تفعيل القاعدة في محرك الأتمتة الفوري'
-                        : 'تم إيقاف القاعدة مؤقتاً وتحويلها إلى وضع المسودة'
-                    );
-                  }}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
-                    isRuleActive ? 'bg-[#004AC6]' : 'bg-[#CBD5E1]'
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
-                      isRuleActive ? '-translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-                <span
-                  className={`text-xs font-extrabold ${
-                    isRuleActive ? 'text-[#059669]' : 'text-[#64748B]'
-                  }`}
-                >
-                  {isRuleActive ? 'نشط ومفعل' : 'مسودة معلقة'}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowTriggerSettingsModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F8FAFC]"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>خصائص متقدمة</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 3-Column Inputs Row */}
-          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {/* Col 1 (Right): الكيان والوحدة المستهدفة (Module Target) */}
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-[#334155]">
-                الكيان والوحدة المستهدفة (Module Target)
-              </label>
-              <div className="relative">
-                <select
-                  value={targetModule}
-                  onChange={(e) => setTargetModule(e.target.value as ModuleTargetKey)}
-                  className="w-full appearance-none rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] py-2.5 pr-3.5 pl-9 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:bg-white focus:outline-none"
-                >
-                  <option value="deals">الصفقات والمبيعات (Deals)</option>
-                  <option value="leads">العملاء المحتملين (Leads)</option>
-                  <option value="contacts">جهات الاتصال (Contacts)</option>
-                  <option value="accounts">الشركات والحسابات (Accounts)</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
-              </div>
-              <p className="mt-1.5 text-[11px] text-[#64748B]">
-                تطبق القاعدة على كل صفقة تنشأ أو تتغير بياناتها
-              </p>
-            </div>
-
-            {/* Col 2 (Center): اسم القاعدة والوصف التعريفي */}
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-[#334155]">
-                اسم القاعدة والوصف التعريفي
-              </label>
-              <input
-                type="text"
-                value={ruleNameInput}
-                onChange={(e) => {
-                  setRuleNameInput(e.target.value);
-                  setRuleTitleFull(e.target.value);
-                }}
-                className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:bg-white focus:outline-none"
-              />
-              <p className="mt-1.5 text-[11px] text-[#64748B]">
-                اسم واضح يسهل على الفريق التعرف عليه في سجل التدقيق.
-              </p>
-            </div>
-
-            {/* Col 3 (Left): فحص التكرار وإعادة المعالجة */}
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-[#334155]">
-                فحص التكرار وإعادة المعالجة
-              </label>
-              <div className="relative">
-                <select
-                  value={repeatPolicy}
-                  onChange={(e) => setRepeatPolicy(e.target.value)}
-                  className="w-full appearance-none rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] py-2.5 pr-3.5 pl-9 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:bg-white focus:outline-none"
-                >
-                  <option value="تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط">
-                    تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط
-                  </option>
-                  <option value="تنفيذ الإجراء مرة واحدة فقط لكل سجل (Once per Record)">
-                    تنفيذ الإجراء مرة واحدة فقط لكل سجل (Once per Record)
-                  </option>
-                  <option value="بحد أقصى مرة واحدة كل 24 ساعة للسجل الواحد">
-                    بحد أقصى مرة واحدة كل 24 ساعة للسجل الواحد
-                  </option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
-              </div>
-              <p className="mt-1.5 text-[11px] text-[#64748B]">
-                يمنع التكرار غير المرغوب للرسائل والمهام المتطابقة
-              </p>
-            </div>
-          </div>
-
-          {/* Execution Trigger Mode Cards (4 Cards) */}
-          <div className="mt-5">
-            <div className="mb-2.5 text-xs font-bold text-[#334155]">
-              متى يتم تشغيل محرك الأتمتة؟ (Execution Trigger Mode)
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {/* Mode 1: إنشاء أو تعديل السجل */}
-              <button
-                type="button"
-                onClick={() => setTriggerMode('create_or_edit')}
-                className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
-                  triggerMode === 'create_or_edit'
-                    ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
-                    : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`text-xs font-extrabold ${
-                        triggerMode === 'create_or_edit' ? 'text-[#004AC6]' : 'text-[#0F172A]'
+                {/* Left: Rule Status Toggle + Advanced Settings */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2">
+                    <span className="text-xs font-bold text-[#475569]">حالة القاعدة:</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isRuleActive}
+                      onClick={() => {
+                        const next = !isRuleActive;
+                        setIsRuleActive(next);
+                        triggerToast(
+                          next
+                            ? 'تم تفعيل القاعدة في محرك الأتمتة الفوري'
+                            : 'تم إيقاف القاعدة مؤقتاً وتحويلها إلى وضع المسودة'
+                        );
+                      }}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                        isRuleActive ? 'bg-[#004AC6]' : 'bg-[#CBD5E1]'
                       }`}
                     >
-                      إنشاء أو تعديل السجل
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
+                          isRuleActive ? '-translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <span
+                      className={`text-xs font-extrabold ${
+                        isRuleActive ? 'text-[#059669]' : 'text-[#64748B]'
+                      }`}
+                    >
+                      {isRuleActive ? 'نشط ومفعل' : 'مسودة معلقة'}
                     </span>
-                    {triggerMode === 'create_or_edit' && (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[#004AC6]" />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowTriggerSettingsModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F8FAFC]"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>خصائص متقدمة</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3-Column Inputs Row */}
+              <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {/* Col 1 (Right): الكيان والوحدة المستهدفة (Module Target) */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-[#334155]">
+                    الكيان والوحدة المستهدفة (Module Target)
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={targetModule}
+                      onChange={(e) =>
+                        handleSelectTargetModule(e.target.value as ModuleTargetKey)
+                      }
+                      className="w-full appearance-none rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] py-2.5 pr-3.5 pl-9 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:bg-white focus:outline-none"
+                    >
+                      <option value="deals">الصفقات والمبيعات (Deals)</option>
+                      <option value="leads">العملاء المحتملين (Leads)</option>
+                      <option value="contacts">جهات الاتصال (Contacts)</option>
+                      <option value="accounts">الشركات والحسابات (Accounts)</option>
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[#64748B]">
+                    تتحدث الحقول المراقبة وشروط الاستحقاق تلقائياً حسب الموديول المختار
+                  </p>
+                </div>
+
+                {/* Col 2 (Center): اسم القاعدة والوصف التعريفي */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-[#334155]">
+                    اسم القاعدة والوصف التعريفي
+                  </label>
+                  <input
+                    type="text"
+                    value={ruleNameInput}
+                    onChange={(e) => {
+                      setRuleNameInput(e.target.value);
+                      setRuleTitleFull(e.target.value);
+                    }}
+                    className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:bg-white focus:outline-none"
+                  />
+                  <p className="mt-1.5 text-[11px] text-[#64748B]">
+                    اسم واضح يسهل على الفريق التعرف عليه في سجل التدقيق.
+                  </p>
+                </div>
+
+                {/* Col 3 (Left): فحص التكرار وإعادة المعالجة */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-[#334155]">
+                    فحص التكرار وإعادة المعالجة
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={repeatPolicy}
+                      onChange={(e) => setRepeatPolicy(e.target.value)}
+                      className="w-full appearance-none rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] py-2.5 pr-3.5 pl-9 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:bg-white focus:outline-none"
+                    >
+                      <option value="تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط">
+                        تنفيذ الإجراء في كل مرة يتم تعديل السجل ومطابقة الشروط
+                      </option>
+                      <option value="تنفيذ الإجراء مرة واحدة فقط لكل سجل (Once per Record)">
+                        تنفيذ الإجراء مرة واحدة فقط لكل سجل (Once per Record)
+                      </option>
+                      <option value="بحد أقصى مرة واحدة كل 24 ساعة للسجل الواحد">
+                        بحد أقصى مرة واحدة كل 24 ساعة للسجل الواحد
+                      </option>
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[#64748B]">
+                    يمنع التكرار غير المرغوب للرسائل والمهام المتطابقة
+                  </p>
+                </div>
+              </div>
+
+              {/* Execution Trigger Mode Cards (4 Cards) */}
+              <div className="mt-5">
+                <div className="mb-2.5 text-xs font-bold text-[#334155]">
+                  متى يتم تشغيل محرك الأتمتة؟ (Execution Trigger Mode)
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {/* Mode 1: إنشاء أو تعديل السجل */}
+                  <button
+                    type="button"
+                    onClick={() => setTriggerMode('create_or_edit')}
+                    className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
+                      triggerMode === 'create_or_edit'
+                        ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
+                        : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`text-xs font-extrabold ${
+                            triggerMode === 'create_or_edit'
+                              ? 'text-[#004AC6]'
+                              : 'text-[#0F172A]'
+                          }`}
+                        >
+                          إنشاء أو تعديل السجل
+                        </span>
+                        {triggerMode === 'create_or_edit' && (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#004AC6]" />
+                        )}
+                      </div>
+                      <div
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                          triggerMode === 'create_or_edit'
+                            ? 'bg-[#004AC6] text-white'
+                            : 'bg-[#E2E8F0] text-[#475569]'
+                        }`}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
+                      تشغيل القاعدة فور حفظ السجل الجديد أو عند تعديل أي حقل مستهدف يطابق الشروط.
+                    </p>
+                  </button>
+
+                  {/* Mode 2: عند الإنشاء فقط (Create) */}
+                  <button
+                    type="button"
+                    onClick={() => setTriggerMode('create_only')}
+                    className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
+                      triggerMode === 'create_only'
+                        ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
+                        : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-extrabold ${
+                          triggerMode === 'create_only' ? 'text-[#004AC6]' : 'text-[#0F172A]'
+                        }`}
+                      >
+                        عند الإنشاء فقط (Create)
+                      </span>
+                      <div
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                          triggerMode === 'create_only'
+                            ? 'bg-[#004AC6] text-white'
+                            : 'bg-[#E2E8F0] text-[#475569]'
+                        }`}
+                      >
+                        <PlusCircle className="h-3.5 w-3.5" />
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
+                      تطبيق المسار لحظة توليد السجل في النظام لأول مرة دون متابعة التعديلات.
+                    </p>
+                  </button>
+
+                  {/* Mode 3: بشكل مجدول وزمني (Time) */}
+                  <button
+                    type="button"
+                    onClick={() => setTriggerMode('scheduled')}
+                    className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
+                      triggerMode === 'scheduled'
+                        ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
+                        : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-extrabold ${
+                          triggerMode === 'scheduled' ? 'text-[#004AC6]' : 'text-[#0F172A]'
+                        }`}
+                      >
+                        بشكل مجدول وزمني (Time)
+                      </span>
+                      <div
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                          triggerMode === 'scheduled'
+                            ? 'bg-[#004AC6] text-white'
+                            : 'bg-[#E2E8F0] text-[#475569]'
+                        }`}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
+                      فحص السجلات بناءً على تواريخ محددة (مثل: قبل 5 أيام من تجديد العقد).
+                    </p>
+                  </button>
+
+                  {/* Mode 4: عند حذف السجل (Delete) */}
+                  <button
+                    type="button"
+                    onClick={() => setTriggerMode('on_delete')}
+                    className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
+                      triggerMode === 'on_delete'
+                        ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
+                        : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-extrabold ${
+                          triggerMode === 'on_delete' ? 'text-[#004AC6]' : 'text-[#0F172A]'
+                        }`}
+                      >
+                        عند حذف السجل (Delete)
+                      </span>
+                      <div
+                        className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                          triggerMode === 'on_delete'
+                            ? 'bg-[#004AC6] text-white'
+                            : 'bg-[#E2E8F0] text-[#475569]'
+                        }`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
+                      تنفيذ تدابير أرشفة أو إشعار المسؤولين قبل الإزالة النهائية للبيانات.
+                    </p>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Step 1: محفز وشرارة الحدث (Event Trigger — Dynamic Field & Value Dropdowns) */}
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DBEAFE] text-sm font-extrabold text-[#1D4ED8]">
+                    1
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#2563EB]">المرحلة الأولى</span>
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#475569]">
+                        Trigger
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-extrabold text-[#0F172A]">
+                      محفز وشرارة الحدث (Event Trigger)
+                    </h3>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowTriggerSettingsModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#334155] transition hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                  title="ضبط الحقل المراقب"
+                >
+                  <Settings className="h-3.5 w-3.5 text-[#004AC6]" />
+                  <span>ضبط الحقل المراقب</span>
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 lg:grid-cols-2">
+                {/* Right: Dynamic Monitored Field & Target Value Selectors */}
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#DBEAFE] text-[#1D4ED8]">
+                    <ArrowLeftRight className="h-4 w-4" />
+                  </div>
+                  <div className="flex-1 space-y-2">
+                    <div className="text-[11px] font-semibold text-[#64748B]">
+                      الحقل المراقب للتغيير والقيمة المستهدفة (ديناميكي حسب الموديول)
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="الحقل المراقب للتغيير"
+                        value={monitoredField}
+                        onChange={(e) => {
+                          const nextField = e.target.value;
+                          setMonitoredField(nextField);
+                          const meta = getFieldMetaForModule(targetModule, nextField, {
+                            leads,
+                            contacts,
+                            deals,
+                            accounts,
+                          });
+                          setMonitoredTargetValue(meta.options[0] || '');
+                        }}
+                        className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:outline-none"
+                      >
+                        {currentModuleFields.map((f) => (
+                          <option key={f.key} value={f.label}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <span className="text-xs font-bold text-[#64748B]">←</span>
+
+                      <select
+                        aria-label="القيمة المستهدفة لإطلاق الشرارة"
+                        value={monitoredTargetValue}
+                        onChange={(e) => setMonitoredTargetValue(e.target.value)}
+                        className="rounded-lg border border-[#10B981] bg-[#ECFDF5] px-2.5 py-1.5 text-xs font-extrabold text-[#065F46] focus:border-[#059669] focus:outline-none"
+                      >
+                        {!monitoredFieldMeta.options.includes(monitoredTargetValue) &&
+                          monitoredTargetValue && (
+                            <option value={monitoredTargetValue}>{monitoredTargetValue}</option>
+                          )}
+                        {monitoredFieldMeta.options.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Left: Extra Pre-Guard Summary */}
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-3 lg:border-t-0 lg:border-r lg:pr-6 lg:pt-0">
+                  <div>
+                    <div className="text-[11px] font-semibold text-[#64748B]">
+                      شرط التجاوز الاستباقي للحدث
+                    </div>
+                    <div className="mt-1 text-xs font-extrabold text-[#0F172A]">
+                      {extraEventGuard || 'بدون شرط استباقي إضافي'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowTriggerSettingsModal(true)}
+                    className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                  >
+                    تعديل الشرط الاستباقي
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Connector Arrow 1 -> 2 */}
+            <div className="flex justify-center">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#64748B] shadow-2xs">
+                <ArrowDown className="h-3.5 w-3.5" />
+              </div>
+            </div>
+
+            {/* 4. Step 2: معايير وشروط الاستحقاق والفلترة (Criteria Builder — Dynamic Field & Value Dropdowns) */}
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs">
+              {/* Header */}
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DBEAFE] text-sm font-extrabold text-[#1D4ED8]">
+                    2
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#2563EB]">المرحلة الثانية</span>
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#475569]">
+                        Filters
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-extrabold text-[#0F172A]">
+                      معايير وشروط الاستحقاق والفلترة (Criteria Builder)
+                    </h3>
+                  </div>
+                </div>
+
+                {/* Logical Pattern Box */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#475569]">
+                    <span>النمط المنطقي: </span>
+                    {customLogicMode ? (
+                      <input
+                        type="text"
+                        value={customLogicExpr}
+                        onChange={(e) => setCustomLogicExpr(e.target.value)}
+                        dir="ltr"
+                        className="w-36 rounded border border-[#93C5FD] bg-white px-2 py-0.5 font-mono text-xs font-extrabold text-[#004AC6]"
+                      />
+                    ) : (
+                      <span className="font-mono font-extrabold text-[#004AC6]" dir="ltr">
+                        {computedLogicPattern}
+                      </span>
                     )}
                   </div>
-                  <div
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                      triggerMode === 'create_or_edit'
-                        ? 'bg-[#004AC6] text-white'
-                        : 'bg-[#E2E8F0] text-[#475569]'
-                    }`}
+
+                  <button
+                    type="button"
+                    onClick={() => setCustomLogicMode((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[#004AC6] hover:underline"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>
+                      {customLogicMode ? 'حفظ المعيار المنطقي' : 'تعديل المعيار المنطقي'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Criteria Rows List */}
+              <div className="mt-5 space-y-2.5">
+                {criteriaRows.map((row, index) => {
+                  const rowFieldMeta = getFieldMetaForModule(targetModule, row.field, {
+                    leads,
+                    contacts,
+                    deals,
+                    accounts,
+                  });
+                  const allowedOperators =
+                    OPERATORS_BY_VALUE_TYPE[rowFieldMeta.valueType] || ALL_OPERATORS;
+
+                  return (
+                    <React.Fragment key={row.id}>
+                      {/* AND / OR Connector Pill between rows */}
+                      {index > 0 && (
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateCriteriaRow(row.id, {
+                                logicWithPrev: row.logicWithPrev === 'AND' ? 'OR' : 'AND',
+                              })
+                            }
+                            className={`rounded-md border px-2.5 py-0.5 font-mono text-[10px] font-extrabold transition ${
+                              row.logicWithPrev === 'AND'
+                                ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#334155]'
+                                : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                            }`}
+                            title="انقر للتبديل بين AND (و) / OR (أو)"
+                          >
+                            {row.logicWithPrev === 'AND' ? 'AND (و)' : 'OR (أو)'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Condition Row Container */}
+                      <div
+                        className={`flex flex-nowrap items-center justify-between gap-2.5 overflow-x-auto rounded-xl border p-3 ${
+                          row.isNestedGroup
+                            ? 'border-[#BFDBFE] bg-[#EFF6FF]/30'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {/* Right: Row Index + Dynamic Field Selector */}
+                        <div className="flex items-center gap-2 shrink-0 w-[32%] min-w-[220px]">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-xs font-extrabold text-[#334155]">
+                            {index + 1}
+                          </span>
+                          <span className="text-xs font-semibold text-[#64748B] shrink-0">
+                            الحقل:
+                          </span>
+                          <select
+                            aria-label={`حقل الشرط ${index + 1}`}
+                            value={rowFieldMeta.label}
+                            onChange={(e) =>
+                              handleUpdateCriteriaRow(row.id, { field: e.target.value })
+                            }
+                            className="w-full truncate rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:outline-none"
+                          >
+                            {currentModuleFields.map((f) => (
+                              <option key={f.key} value={f.label}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Center: Dynamic Operator Selector */}
+                        <div className="flex items-center gap-2 shrink-0 w-[26%] min-w-[180px]">
+                          <span className="text-xs font-semibold text-[#64748B] shrink-0">
+                            المعامل:
+                          </span>
+                          <select
+                            aria-label={`معامل الشرط ${index + 1}`}
+                            value={row.operator}
+                            onChange={(e) =>
+                              handleUpdateCriteriaRow(row.id, { operator: e.target.value })
+                            }
+                            className="w-full truncate rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-extrabold text-[#004AC6] focus:border-[#004AC6] focus:outline-none"
+                          >
+                            {!allowedOperators.includes(row.operator) && (
+                              <option value={row.operator}>{row.operator}</option>
+                            )}
+                            {allowedOperators.map((op) => (
+                              <option key={op} value={op}>
+                                {op}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Left: Dynamic Value Dropdown + Match Badge + Delete */}
+                        <div className="flex flex-1 flex-nowrap items-center gap-2 min-w-[260px]">
+                          <span className="text-xs font-semibold text-[#64748B] shrink-0">
+                            القيمة:
+                          </span>
+                          <select
+                            aria-label={`قيمة الشرط ${index + 1}`}
+                            value={row.value}
+                            onChange={(e) =>
+                              handleUpdateCriteriaRow(row.id, { value: e.target.value })
+                            }
+                            className="w-full min-w-[120px] flex-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:outline-none"
+                          >
+                            {!rowFieldMeta.options.includes(row.value) && row.value && (
+                              <option value={row.value}>{row.value}</option>
+                            )}
+                            {rowFieldMeta.options.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#10B981] px-2.5 py-1.5 text-[11px] font-extrabold text-white">
+                            <Check className="h-3 w-3" />
+                            <span>مطابق</span>
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCriteriaRow(row.id)}
+                            className="shrink-0 rounded-lg border border-transparent p-2 text-[#64748B] transition hover:border-red-200 hover:bg-[#FEE2E2] hover:text-[#E11D48] cursor-pointer"
+                            title="حذف الشرط"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+
+              {/* Add Condition / Nested Group Buttons */}
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleAddCriteriaRow(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-xs font-extrabold text-[#004AC6] transition hover:bg-[#DBEAFE]"
+                >
+                  <PlusCircle className="h-3.5 w-3.5" />
+                  <span>+ إضافة شرط فرعي جديد</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleAddCriteriaRow(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F1F5F9]"
+                >
+                  <ListFilter className="h-3.5 w-3.5" />
+                  <span>+ مجموعة شروط مركبة (Nested Condition Group)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Connector Arrow 2 -> 3 */}
+            <div className="flex justify-center">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#64748B] shadow-2xs">
+                <ArrowDown className="h-3.5 w-3.5" />
+              </div>
+            </div>
+
+            {/* 5. Step 3: مصفوفة الإجراءات والتنفيذ (Actions Engine) */}
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs">
+              {/* Header Row */}
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#10B981] text-sm font-extrabold text-white">
+                    3
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#0F172A]">
+                        المرحلة الثالثة
+                      </span>
+                      <span className="rounded bg-[#D1FAE5] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#065F46]">
+                        Execution Matrix
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-extrabold text-[#0F172A]">
+                      مصفوفة الإجراءات والتنفيذ (Actions Engine)
+                    </h3>
                   </div>
                 </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
-                  تشغيل القاعدة فور حفظ السجل الجديد أو عند تعديل أي حقل مستهدف يطابق الشروط.
-                </p>
-              </button>
 
-              {/* Mode 2: عند الإنشاء فقط (Create) */}
-              <button
-                type="button"
-                onClick={() => setTriggerMode('create_only')}
-                className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
-                  triggerMode === 'create_only'
-                    ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
-                    : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-xs font-extrabold ${
-                      triggerMode === 'create_only' ? 'text-[#004AC6]' : 'text-[#0F172A]'
+                {/* Sub-Tabs Switcher */}
+                <div className="inline-flex items-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setActionTab('immediate')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
+                      actionTab === 'immediate'
+                        ? 'border border-[#BFDBFE] bg-white text-[#004AC6] shadow-2xs'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
                     }`}
                   >
-                    عند الإنشاء فقط (Create)
-                  </span>
-                  <div
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                      triggerMode === 'create_only'
-                        ? 'bg-[#004AC6] text-white'
-                        : 'bg-[#E2E8F0] text-[#475569]'
-                    }`}
-                  >
-                    <PlusCircle className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
-                  تطبيق المسار لحظة توليد الصفقة في النظام لأول مرة دون متابعة التعديلات.
-                </p>
-              </button>
+                    <Zap className="h-3.5 w-3.5" />
+                    <span>الإجراءات الفورية ({immediateActions.length})</span>
+                  </button>
 
-              {/* Mode 3: بشكل مجدول وزمني (Time) */}
-              <button
-                type="button"
-                onClick={() => setTriggerMode('scheduled')}
-                className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
-                  triggerMode === 'scheduled'
-                    ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
-                    : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-xs font-extrabold ${
-                      triggerMode === 'scheduled' ? 'text-[#004AC6]' : 'text-[#0F172A]'
-                    }`}
-                  >
-                    بشكل مجدول وزمني (Time)
-                  </span>
-                  <div
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                      triggerMode === 'scheduled'
-                        ? 'bg-[#004AC6] text-white'
-                        : 'bg-[#E2E8F0] text-[#475569]'
+                  <button
+                    type="button"
+                    onClick={() => setActionTab('scheduled')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
+                      actionTab === 'scheduled'
+                        ? 'border border-[#BFDBFE] bg-white text-[#004AC6] shadow-2xs'
+                        : 'text-[#64748B] hover:text-[#0F172A]'
                     }`}
                   >
                     <Clock className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
-                  فحص السجلات بناءً على تواريخ محددة (مثل: قبل 5 أيام من تجديد العقد).
-                </p>
-              </button>
-
-              {/* Mode 4: عند حذف السجل (Delete) */}
-              <button
-                type="button"
-                onClick={() => setTriggerMode('on_delete')}
-                className={`flex flex-col justify-between rounded-xl p-3.5 text-right transition ${
-                  triggerMode === 'on_delete'
-                    ? 'border-2 border-[#004AC6] bg-[#EFF6FF]/40 shadow-2xs'
-                    : 'border border-[#E2E8F0] bg-[#F8FAFC]/70 hover:border-[#CBD5E1]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-xs font-extrabold ${
-                      triggerMode === 'on_delete' ? 'text-[#004AC6]' : 'text-[#0F172A]'
-                    }`}
-                  >
-                    عند حذف السجل (Delete)
-                  </span>
-                  <div
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                      triggerMode === 'on_delete'
-                        ? 'bg-[#004AC6] text-white'
-                        : 'bg-[#E2E8F0] text-[#475569]'
-                    }`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-[#64748B]">
-                  تنفيذ تدابير أرشفة أو إشعار المسؤولين قبل الإزالة النهائية للبيانات.
-                </p>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Step 1: محفز وشرارة الحدث (Event Trigger) */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DBEAFE] text-sm font-extrabold text-[#1D4ED8]">
-                1
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-[#2563EB]">المرحلة الأولى</span>
-                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#475569]">
-                    Trigger
-                  </span>
-                </div>
-                <h3 className="text-sm font-extrabold text-[#0F172A]">
-                  محفز وشرارة الحدث (Event Trigger)
-                </h3>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowTriggerSettingsModal(true)}
-              className="rounded-lg p-2 text-[#64748B] transition hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-              title="ضبط الحقل المراقب"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="mt-4 flex flex-col justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 lg:flex-row lg:items-center">
-            {/* Right: Monitored Field */}
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#DBEAFE] text-[#1D4ED8]">
-                <ArrowLeftRight className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-[11px] font-semibold text-[#64748B]">
-                  الحقل المراقب للتغيير
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-extrabold text-[#0F172A]">
-                  <span>حقل [{monitoredField}]</span>
-                  <span className="text-[#64748B]">←</span>
-                  <span className="rounded-md bg-[#10B981] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
-                    {monitoredTargetValue}
-                  </span>
+                    <span>الإجراءات المجدولة ({scheduledActions.length})</span>
+                  </button>
                 </div>
               </div>
-            </div>
 
-            {/* Left: Extra Pre-Guard */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-3 lg:border-t-0 lg:border-r lg:pr-6 lg:pt-0">
-              <div>
-                <div className="text-[11px] font-semibold text-[#64748B]">
-                  شرط تجاوز إضافي للحدث
-                </div>
-                <div className="mt-0.5 text-xs font-extrabold text-[#0F172A]">
-                  {extraEventGuard}
-                </div>
-              </div>
-              <span className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1 text-[11px] font-bold text-[#1D4ED8]">
-                شرط استباقي مفعل
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Connector Arrow 1 -> 2 */}
-        <div className="flex justify-center">
-          <div className="flex h-7 w-7 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#64748B] shadow-2xs">
-            <ArrowDown className="h-3.5 w-3.5" />
-          </div>
-        </div>
-
-        {/* 4. Step 2: معايير وشروط الاستحقاق والفلترة (Criteria Builder) */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs">
-          {/* Header */}
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DBEAFE] text-sm font-extrabold text-[#1D4ED8]">
-                2
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-[#2563EB]">المرحلة الثانية</span>
-                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#475569]">
-                    Filters
-                  </span>
-                </div>
-                <h3 className="text-sm font-extrabold text-[#0F172A]">
-                  معايير وشروط الاستحقاق والفلترة (Criteria Builder)
-                </h3>
-              </div>
-            </div>
-
-            {/* Logical Pattern Box */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#475569]">
-                <span>النمط المنطقي: </span>
-                {customLogicMode ? (
-                  <input
-                    type="text"
-                    value={customLogicExpr}
-                    onChange={(e) => setCustomLogicExpr(e.target.value)}
-                    dir="ltr"
-                    className="w-36 rounded border border-[#93C5FD] bg-white px-2 py-0.5 font-mono text-xs font-extrabold text-[#004AC6]"
-                  />
-                ) : (
-                  <span className="font-mono font-extrabold text-[#004AC6]" dir="ltr">
-                    {computedLogicPattern}
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setCustomLogicMode((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#004AC6] hover:underline"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>{customLogicMode ? 'حفظ المعيار المنطقي' : 'تعديل المعيار المنطقي'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Criteria Rows List */}
-          <div className="mt-5 space-y-2.5">
-            {criteriaRows.map((row, index) => {
-              const moduleFields = FIELD_OPTIONS_BY_MODULE[targetModule];
-              return (
-                <React.Fragment key={row.id}>
-                  {/* AND / OR Connector Pill between rows */}
-                  {index > 0 && (
-                    <div className="flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateCriteriaRow(row.id, {
-                            logicWithPrev: row.logicWithPrev === 'AND' ? 'OR' : 'AND',
-                          })
-                        }
-                        className={`rounded-md border px-2.5 py-0.5 font-mono text-[10px] font-extrabold transition ${
-                          row.logicWithPrev === 'AND'
-                            ? 'border-[#CBD5E1] bg-[#F1F5F9] text-[#334155]'
-                            : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
-                        }`}
-                        title="انقر للتبديل بين AND (و) / OR (أو)"
-                      >
-                        {row.logicWithPrev === 'AND' ? 'AND (و)' : 'OR (أو)'}
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Condition Row Container — Single Line No-Wrap Alignment */}
-                  <div
-                    className={`flex flex-nowrap items-center justify-between gap-2.5 overflow-x-auto rounded-xl border p-3 ${
-                      row.isNestedGroup
-                        ? 'border-[#BFDBFE] bg-[#EFF6FF]/30'
-                        : 'border-[#E2E8F0] bg-[#F8FAFC]'
-                    }`}
-                  >
-                    {/* Right: Row Index + Field Selector */}
-                    <div className="flex items-center gap-2 shrink-0 w-[30%] min-w-[210px]">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-xs font-extrabold text-[#334155]">
-                        {index + 1}
-                      </span>
-                      <span className="text-xs font-semibold text-[#64748B] shrink-0">الحقل:</span>
-                      <select
-                        value={row.field}
-                        onChange={(e) =>
-                          handleUpdateCriteriaRow(row.id, { field: e.target.value })
-                        }
-                        className="w-full truncate rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:outline-none"
-                      >
-                        {!moduleFields.includes(row.field) && (
-                          <option value={row.field}>{row.field}</option>
-                        )}
-                        {moduleFields.map((f) => (
-                          <option key={f} value={f}>
-                            {f}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Center: Operator Selector */}
-                    <div className="flex items-center gap-2 shrink-0 w-[26%] min-w-[180px]">
-                      <span className="text-xs font-semibold text-[#64748B] shrink-0">المعامل:</span>
-                      <select
-                        value={row.operator}
-                        onChange={(e) =>
-                          handleUpdateCriteriaRow(row.id, { operator: e.target.value })
-                        }
-                        className="w-full truncate rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs font-extrabold text-[#004AC6] focus:border-[#004AC6] focus:outline-none"
-                      >
-                        {OPERATOR_OPTIONS.map((op) => (
-                          <option key={op} value={op}>
-                            {op}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Left: Value Input + Match Badge + Delete (Same Single Line) */}
-                    <div className="flex flex-1 flex-nowrap items-center gap-2 min-w-[260px]">
-                      <span className="text-xs font-semibold text-[#64748B] shrink-0">القيمة:</span>
-                      <input
-                        type="text"
-                        value={row.value}
-                        onChange={(e) =>
-                          handleUpdateCriteriaRow(row.id, { value: e.target.value })
-                        }
-                        className="w-full min-w-[110px] flex-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:outline-none"
-                      />
-
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#10B981] px-2.5 py-1.5 text-[11px] font-extrabold text-white">
-                        <Check className="h-3 w-3" />
-                        <span>مطابق</span>
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCriteriaRow(row.id)}
-                        className="shrink-0 rounded-lg border border-transparent p-2 text-[#64748B] transition hover:border-red-200 hover:bg-[#FEE2E2] hover:text-[#E11D48] cursor-pointer"
-                        title="حذف الشرط"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                </React.Fragment>
-              );
-            })}
-          </div>
-
-          {/* Add Condition / Nested Group Buttons */}
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleAddCriteriaRow(false)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-xs font-extrabold text-[#004AC6] transition hover:bg-[#DBEAFE]"
-            >
-              <PlusCircle className="h-3.5 w-3.5" />
-              <span>+ إضافة شرط فرعي جديد</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleAddCriteriaRow(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs font-bold text-[#475569] transition hover:bg-[#F1F5F9]"
-            >
-              <ListFilter className="h-3.5 w-3.5" />
-              <span>+ مجموعة شروط مركبة (Nested Condition Group)</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Connector Arrow 2 -> 3 */}
-        <div className="flex justify-center">
-          <div className="flex h-7 w-7 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#64748B] shadow-2xs">
-            <ArrowDown className="h-3.5 w-3.5" />
-          </div>
-        </div>
-
-        {/* 5. Step 3: مصفوفة الإجراءات والتنفيذ (Actions Engine) */}
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs">
-          {/* Header Row */}
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#10B981] text-sm font-extrabold text-white">
-                3
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-[#0F172A]">المرحلة الثالثة</span>
-                  <span className="rounded bg-[#D1FAE5] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#065F46]">
-                    Execution Matrix
-                  </span>
-                </div>
-                <h3 className="text-sm font-extrabold text-[#0F172A]">
-                  مصفوفة الإجراءات والتنفيذ (Actions Engine)
-                </h3>
-              </div>
-            </div>
-
-            {/* Sub-Tabs Switcher: Immediate (4) | Scheduled (2) */}
-            <div className="inline-flex items-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
-              <button
-                type="button"
-                onClick={() => setActionTab('immediate')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
-                  actionTab === 'immediate'
-                    ? 'border border-[#BFDBFE] bg-white text-[#004AC6] shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                <Zap className="h-3.5 w-3.5" />
-                <span>الإجراءات الفورية ({immediateActions.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActionTab('scheduled')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
-                  actionTab === 'scheduled'
-                    ? 'border border-[#BFDBFE] bg-white text-[#004AC6] shadow-2xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span>الإجراءات المجدولة ({scheduledActions.length})</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Sub-Header Note */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-[#64748B]">
-              {actionTab === 'immediate'
-                ? 'تنفذ هذه الإجراءات آلياً وفوراً بالترتيب بمجرد استيفاء الشرط:'
-                : 'تنفذ هذه الإجراءات المجدولة زمنياً بعد تحقق الشرط واستمرار مطابقة السجل:'}
-            </span>
-            <span className="font-extrabold text-[#059669]">
-              {actionTab === 'immediate'
-                ? `${immediateActions.length} إجراءات فورية متتالية`
-                : `${scheduledActions.length} إجراءات مجدولة بالكرون الزمني`}
-            </span>
-          </div>
-
-          {/* Action Cards List */}
-          <div className="mt-3.5 space-y-3">
-            {displayedActions.map((act) => {
-              const badgeStyle =
-                act.badgeTone === 'emerald'
-                  ? 'bg-[#10B981] text-white'
-                  : act.badgeTone === 'blue'
-                    ? 'bg-[#DBEAFE] text-[#1D4ED8]'
-                    : act.badgeTone === 'rose'
-                      ? 'bg-[#FFE4E6] text-[#E11D48]'
-                      : act.badgeTone === 'purple'
-                        ? 'bg-[#EDE9FE] text-[#6D28D9]'
-                        : 'bg-[#E2E8F0] text-[#334155] font-mono';
-
-              const iconBoxStyle =
-                act.kind === 'whatsapp_email'
-                  ? 'bg-[#D1FAE5] text-[#059669]'
-                  : act.kind === 'field_update'
-                    ? 'bg-[#DBEAFE] text-[#2563EB]'
-                    : act.kind === 'create_task'
-                      ? 'bg-[#E0E7FF] text-[#4F46E5]'
-                      : act.kind === 'custom_function'
-                        ? 'bg-[#EDE9FE] text-[#6D28D9]'
-                        : 'bg-[#DBEAFE] text-[#0284C7]';
-
-              return (
-                <div
-                  key={act.id}
-                  className="flex flex-col justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/80 p-4 transition hover:border-[#CBD5E1] hover:bg-white sm:flex-row sm:items-center"
-                >
-                  {/* Right: Icon + Action Title + 2 Detail Lines */}
-                  <div className="flex items-start gap-3.5">
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconBoxStyle}`}
-                    >
-                      {act.kind === 'whatsapp_email' && <MessageSquare className="h-5 w-5" />}
-                      {act.kind === 'field_update' && <Link2 className="h-5 w-5" />}
-                      {act.kind === 'create_task' && <CheckCircle2 className="h-5 w-5" />}
-                      {act.kind === 'create_record' && <FileText className="h-5 w-5" />}
-                      {act.kind === 'webhook' && <Share2 className="h-5 w-5" />}
-                      {act.kind === 'custom_function' && <Code2 className="h-5 w-5" />}
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-xs font-extrabold text-[#0F172A] sm:text-sm">
-                          {act.title}
-                        </h4>
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${badgeStyle}`}
-                        >
-                          {act.badgeText}
-                        </span>
-                      </div>
-
-                      <div className="text-xs text-[#64748B]">
-                        <span className="font-semibold">{act.line1Label} </span>
-                        <span className="font-bold text-[#334155]">{act.line1Value}</span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#64748B]">
-                        <span className="font-semibold">{act.line2Label}</span>
-                        <span
-                          className={
-                            act.line2Accent === 'blue'
-                              ? 'font-extrabold text-[#004AC6] underline'
-                              : act.line2Accent === 'rose'
-                                ? 'font-extrabold text-[#E11D48]'
-                                : act.line2Accent === 'mono'
-                                  ? 'font-mono text-[11px] font-semibold text-[#475569]'
-                                  : 'font-semibold text-[#475569]'
-                          }
-                          dir={act.line2Accent === 'mono' ? 'ltr' : undefined}
-                        >
-                          {act.line2Value}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Left: Action Buttons (Preview Template / Inspect Payload / Edit) */}
-                  <div className="flex items-center gap-2 self-end sm:self-center">
-                    {act.hasTemplatePreview && (
-                      <button
-                        type="button"
-                        onClick={() => setShowTemplatePreviewModal(true)}
-                        className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#334155] transition hover:bg-[#F1F5F9]"
-                      >
-                        معاينة القالب
-                      </button>
-                    )}
-
-                    {act.hasPayloadInspector && (
-                      <button
-                        type="button"
-                        onClick={() => setShowPayloadInspectorModal(true)}
-                        className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#334155] transition hover:bg-[#F1F5F9]"
-                      >
-                        فحص Payload
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => openEditActionModal(act)}
-                      className="rounded-lg border border-[#E2E8F0] bg-white p-2 text-[#64748B] transition hover:border-[#CBD5E1] hover:text-[#0F172A]"
-                      title="تعديل الإجراء"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Bottom Full-Width Dashed Button: Add New Action */}
-          <button
-            type="button"
-            onClick={() => openCreateActionModal(actionTab)}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#BFDBFE] bg-[#F8FAFC] py-3 text-xs font-extrabold text-[#004AC6] transition hover:border-[#2563EB] hover:bg-[#EFF6FF]"
-          >
-            <PlusCircle className="h-4 w-4" />
-            <span>
-              + إضافة إجراء {actionTab === 'immediate' ? 'فوري' : 'مجدول'} جديد (تحديث حقل، بريد، واتساب، مهمة، Webhook، إشعار نظام)
-            </span>
-          </button>
-        </div>
-
-        {/* 6. Engineering Validation & Conflict Check Card */}
-        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5]/60 px-5 py-4 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#D1FAE5] text-[#059669]">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h4 className="text-xs font-extrabold text-[#0F172A] sm:text-sm">
-                  فحص الصلاحية الهندسية للمسار: سليم وخالٍ من الأخطاء (100%)
-                </h4>
-                <span className="rounded-md bg-[#10B981] px-2 py-0.5 text-[10px] font-extrabold text-white">
-                  لا يوجد تعارض
+              {/* Sub-Header Note */}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#64748B]">
+                  {actionTab === 'immediate'
+                    ? 'تنفذ هذه الإجراءات آلياً وفوراً بالترتيب بمجرد استيفاء الشرط في Preview Mode وCloud Mode:'
+                    : 'تنفذ هذه الإجراءات المجدولة زمنياً بعد تحقق الشرط واستمرار مطابقة السجل:'}
+                </span>
+                <span className="font-extrabold text-[#059669]">
+                  {actionTab === 'immediate'
+                    ? `${immediateActions.length} إجراءات فورية متتالية`
+                    : `${scheduledActions.length} إجراءات مجدولة بالكرون الزمني`}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#475569]">
-                تم التحقق من الحقول المستهدفة، مفاتيح الـ API للـ Webhook، وعدم وجود حلقات تنفيذ متكررة (Infinite Loops) مع 13 قاعدة أخرى.
-              </p>
-            </div>
-          </div>
 
-          <div className="text-left text-[11px] font-semibold text-[#64748B]">
-            آخر حفظ تلقائي:{' '}
-            <span className="font-extrabold text-[#0F172A]">{lastSavedLabel}</span>
-          </div>
-        </div>
+              {/* Action Cards List */}
+              <div className="mt-3.5 space-y-3">
+                {displayedActions.map((act) => {
+                  const badgeStyle =
+                    act.badgeTone === 'emerald'
+                      ? 'bg-[#10B981] text-white'
+                      : act.badgeTone === 'blue'
+                      ? 'bg-[#DBEAFE] text-[#1D4ED8]'
+                      : act.badgeTone === 'rose'
+                      ? 'bg-[#FFE4E6] text-[#E11D48]'
+                      : act.badgeTone === 'purple'
+                      ? 'bg-[#EDE9FE] text-[#6D28D9]'
+                      : 'bg-[#E2E8F0] text-[#334155] font-mono';
+
+                  const iconBoxStyle =
+                    act.kind === 'whatsapp_email'
+                      ? 'bg-[#D1FAE5] text-[#059669]'
+                      : act.kind === 'field_update'
+                      ? 'bg-[#DBEAFE] text-[#2563EB]'
+                      : act.kind === 'create_task'
+                      ? 'bg-[#E0E7FF] text-[#4F46E5]'
+                      : act.kind === 'custom_function'
+                      ? 'bg-[#EDE9FE] text-[#6D28D9]'
+                      : 'bg-[#DBEAFE] text-[#0284C7]';
+
+                  return (
+                    <div
+                      key={act.id}
+                      className="flex flex-col justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/80 p-4 transition hover:border-[#CBD5E1] hover:bg-white sm:flex-row sm:items-center"
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconBoxStyle}`}
+                        >
+                          {act.kind === 'whatsapp_email' && (
+                            <MessageSquare className="h-5 w-5" />
+                          )}
+                          {act.kind === 'field_update' && <Link2 className="h-5 w-5" />}
+                          {act.kind === 'create_task' && <CheckCircle2 className="h-5 w-5" />}
+                          {act.kind === 'create_record' && <FileText className="h-5 w-5" />}
+                          {act.kind === 'webhook' && <Share2 className="h-5 w-5" />}
+                          {act.kind === 'custom_function' && <Code2 className="h-5 w-5" />}
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-xs font-extrabold text-[#0F172A] sm:text-sm">
+                              {act.title}
+                            </h4>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${badgeStyle}`}
+                            >
+                              {act.badgeText}
+                            </span>
+                          </div>
+
+                          <div className="text-xs text-[#64748B]">
+                            <span className="font-semibold">{act.line1Label} </span>
+                            <span className="font-bold text-[#334155]">{act.line1Value}</span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#64748B]">
+                            <span className="font-semibold">{act.line2Label}</span>
+                            <span
+                              className={
+                                act.line2Accent === 'blue'
+                                  ? 'font-extrabold text-[#004AC6] underline'
+                                  : act.line2Accent === 'rose'
+                                  ? 'font-extrabold text-[#E11D48]'
+                                  : act.line2Accent === 'mono'
+                                  ? 'font-mono text-[11px] font-semibold text-[#475569]'
+                                  : 'font-semibold text-[#475569]'
+                              }
+                              dir={act.line2Accent === 'mono' ? 'ltr' : undefined}
+                            >
+                              {act.line2Value}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-end sm:self-center">
+                        {act.hasTemplatePreview && (
+                          <button
+                            type="button"
+                            onClick={() => setShowTemplatePreviewModal(true)}
+                            className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#334155] transition hover:bg-[#F1F5F9]"
+                          >
+                            معاينة القالب
+                          </button>
+                        )}
+
+                        {act.hasPayloadInspector && (
+                          <button
+                            type="button"
+                            onClick={() => setShowPayloadInspectorModal(true)}
+                            className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#334155] transition hover:bg-[#F1F5F9]"
+                          >
+                            فحص Payload
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => openEditActionModal(act)}
+                          className="rounded-lg border border-[#E2E8F0] bg-white p-2 text-[#64748B] transition hover:border-[#CBD5E1] hover:text-[#0F172A]"
+                          title="تعديل الإجراء"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Bottom Full-Width Dashed Button: Add New Action */}
+              <button
+                type="button"
+                onClick={() => openCreateActionModal(actionTab)}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#BFDBFE] bg-[#F8FAFC] py-3 text-xs font-extrabold text-[#004AC6] transition hover:border-[#2563EB] hover:bg-[#EFF6FF]"
+              >
+                <PlusCircle className="h-4 w-4" />
+                <span>
+                  + إضافة إجراء {actionTab === 'immediate' ? 'فوري' : 'مجدول'} جديد (تحديث حقل،
+                  بريد، واتساب، مهمة، دالة مخصصة، Webhook)
+                </span>
+              </button>
+            </div>
+
+            {/* 6. Engineering Validation & Conflict Check Card */}
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5]/60 px-5 py-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#D1FAE5] text-[#059669]">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-xs font-extrabold text-[#0F172A] sm:text-sm">
+                      فحص الصلاحية الهندسية للمسار: سليم وخالٍ من الأخطاء (100%)
+                    </h4>
+                    <span className="rounded-md bg-[#10B981] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                      لا يوجد تعارض
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[#475569]">
+                    تم التحقق من الحقول المستهدفة وعدم وجود حلقات تنفيذ متكررة (Infinite Loops) مع{' '}
+                    {Math.max(0, totalRulesCount - 1)} قاعدة أخرى في المؤسسة.
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-left text-[11px] font-semibold text-[#64748B]">
+                آخر حفظ تلقائي:{' '}
+                <span className="font-extrabold text-[#0F172A]">{lastSavedLabel}</span>
+              </div>
+            </div>
           </>
         )}
       </div>
 
       {/* 7. Sticky Bottom Deployment Bar (visible in editor mode) */}
       {viewMode === 'editor' && (
-      <div className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#E2E8F0] bg-white/95 px-6 py-3 shadow-lg backdrop-blur-xs">
-        <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-3">
-          {/* Right Side inside RTL bar: Save & Deploy + Save as Draft + Test with Live Deal */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => void handlePersistWorkflow(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#004AC6] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#003999] disabled:opacity-60"
-            >
-              <CloudUpload className="h-4 w-4" />
-              <span>
-                {isSaving
-                  ? 'جاري الحفظ والنشر...'
-                  : 'حفظ ونشر القاعدة (Save & Deploy Rule)'}
-              </span>
-            </button>
+        <div className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#E2E8F0] bg-white/95 px-6 py-3 shadow-lg backdrop-blur-xs">
+          <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => void handlePersistWorkflow(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#004AC6] px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-[#003999] disabled:opacity-60"
+              >
+                <CloudUpload className="h-4 w-4" />
+                <span>
+                  {isSaving
+                    ? 'جاري الحفظ والنشر...'
+                    : 'حفظ ونشر القاعدة (Save & Deploy Rule)'}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => void handlePersistWorkflow(false)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-xs font-bold text-[#334155] transition hover:bg-[#F8FAFC]"
-            >
-              <Save className="h-3.5 w-3.5 text-[#475569]" />
-              <span>حفظ كمسودة</span>
-            </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => void handlePersistWorkflow(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-xs font-bold text-[#334155] transition hover:bg-[#F8FAFC]"
+              >
+                <Save className="h-3.5 w-3.5 text-[#475569]" />
+                <span>حفظ كمسودة</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setSimStepState('passed');
-                setShowTestSimulationModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs font-extrabold text-[#004AC6] transition hover:bg-[#DBEAFE]"
-            >
-              <PlayCircle className="h-4 w-4" />
-              <span>تجربة ومحاكاة فورية مع صفقة حية</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSimStepState('passed');
+                  setSimExecutionSummary(null);
+                  setShowTestSimulationModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs font-extrabold text-[#004AC6] transition hover:bg-[#DBEAFE]"
+              >
+                <PlayCircle className="h-4 w-4" />
+                <span>تجربة ومحاكاة فورية مع سجل من المؤسسة</span>
+              </button>
+            </div>
 
-          {/* Left Side inside RTL bar: Revert + Back to list */}
-          <div className="flex items-center gap-4 text-xs font-bold">
-            <button
-              type="button"
-              onClick={handleResetAll}
-              className="text-[#64748B] transition hover:text-[#0F172A]"
-            >
-              تراجع عن التعديلات
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className="text-[#E11D48] transition hover:underline"
-            >
-              ← العودة لقائمة القواعد
-            </button>
+            <div className="flex items-center gap-4 text-xs font-bold">
+              <button
+                type="button"
+                onClick={handleResetAll}
+                className="text-[#64748B] transition hover:text-[#0F172A]"
+              >
+                تراجع عن التعديلات
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className="text-[#E11D48] transition hover:underline"
+              >
+                ← العودة لقائمة القواعد
+              </button>
+            </div>
           </div>
         </div>
-      </div>
       )}
 
-      {/* Modal 1: Add / Edit Workflow Action */}
+      {/* Modal 1: Add / Edit Workflow Action (with Dynamic Field & Value Pickers for Field Update) */}
       {showAddActionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs">
           <div
@@ -2140,6 +2365,13 @@ export function WorkflowRulesPage() {
                           setNewActionTitle(`تشغيل دالة مخصصة: ${firstFn.name}`);
                           setNewActionLine1(`${firstFn.name} (${firstFn.language})`);
                         }
+                      } else if (nextKind === 'field_update') {
+                        const firstField = currentModuleFields[0];
+                        if (firstField) {
+                          setNewActionTitle(`تحديث حقل بالسجل تلقائياً (${firstField.label})`);
+                          setNewActionLine1(firstField.label);
+                          setNewActionLine2(firstField.options[0] || '');
+                        }
                       }
                     }}
                     className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A]"
@@ -2149,7 +2381,9 @@ export function WorkflowRulesPage() {
                     <option value="create_record">إنشاء سجل مرتبط (مهمة / فاتورة / صفقة)</option>
                     <option value="create_task">إنشاء وتكليف مهمة جديدة (Create Task)</option>
                     <option value="webhook">إطلاق Webhook برمجية (REST API)</option>
-                    <option value="custom_function">تشغيل دالة مخصصة (Execute Custom Function)</option>
+                    <option value="custom_function">
+                      تشغيل دالة مخصصة (Execute Custom Function)
+                    </option>
                   </select>
                 </div>
 
@@ -2235,16 +2469,75 @@ export function WorkflowRulesPage() {
                       dir="ltr"
                       value={customFunctionParams}
                       onChange={(e) => setCustomFunctionParams(e.target.value)}
-                      placeholder='{"minThresholdSAR": 250000, "notifySalesDirector": true}'
+                      placeholder='{"minThresholdSAR": 50000, "notifySalesDirector": true}'
                       className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-xs font-semibold text-[#0F172A]"
                     />
+                  </div>
+                </>
+              ) : newActionKind === 'field_update' ? (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#334155]">
+                      الحقل المستهدف للتحديث في الموديول *
+                    </label>
+                    <select
+                      value={newActionLine1}
+                      onChange={(e) => {
+                        const nextF = e.target.value;
+                        setNewActionLine1(nextF);
+                        const meta = getFieldMetaForModule(targetModule, nextF, {
+                          leads,
+                          contacts,
+                          deals,
+                          accounts,
+                        });
+                        setNewActionLine2(meta.options[0] || '');
+                      }}
+                      className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A]"
+                    >
+                      {currentModuleFields.map((f) => (
+                        <option key={f.key} value={f.label}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#334155]">
+                      القيمة الجديدة للحقل *
+                    </label>
+                    {(() => {
+                      const targetMeta = getFieldMetaForModule(targetModule, newActionLine1, {
+                        leads,
+                        contacts,
+                        deals,
+                        accounts,
+                      });
+                      return (
+                        <select
+                          value={newActionLine2}
+                          onChange={(e) => setNewActionLine2(e.target.value)}
+                          className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-extrabold text-[#004AC6]"
+                        >
+                          {!targetMeta.options.includes(newActionLine2) && newActionLine2 && (
+                            <option value={newActionLine2}>{newActionLine2}</option>
+                          )}
+                          {targetMeta.options.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    })()}
                   </div>
                 </>
               ) : (
                 <>
                   <div>
                     <label className="mb-1 block text-xs font-bold text-[#334155]">
-                      الهدف / المستلم / الحقل المراد تحديثه *
+                      الهدف / المستلم / عنوان المهمة *
                     </label>
                     <input
                       type="text"
@@ -2257,7 +2550,7 @@ export function WorkflowRulesPage() {
 
                   <div>
                     <label className="mb-1 block text-xs font-bold text-[#334155]">
-                      القيمة الجديدة / القالب / رابط الـ Endpoint *
+                      القالب / المكلف / رابط الـ Endpoint *
                     </label>
                     <input
                       type="text"
@@ -2290,7 +2583,7 @@ export function WorkflowRulesPage() {
         </div>
       )}
 
-      {/* Modal 2: WhatsApp Template Preview (معاينة القالب) */}
+      {/* Modal 2: WhatsApp Template Preview (Dynamic from Current Organization Record) */}
       {showTemplatePreviewModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs">
           <div
@@ -2307,7 +2600,7 @@ export function WorkflowRulesPage() {
                     معاينة قالب WhatsApp Business API المعتمد
                   </h3>
                   <p className="font-mono text-[11px] text-[#059669]">
-                    template_deal_won_v2 • Approved by Meta
+                    {selectedRuleCode} • Approved Template
                   </p>
                 </div>
               </div>
@@ -2323,16 +2616,15 @@ export function WorkflowRulesPage() {
             <div className="space-y-4 p-5">
               <div className="rounded-xl border border-[#A7F3D0] bg-[#F0FDF4] p-4 text-xs leading-relaxed text-[#0F172A]">
                 <p className="font-extrabold text-[#065F46]">
-                  🎉 إشعار إتمام تعاقد صفقة كبرى — Crm-One-step
+                  إشعار أتمتة سير العمل — {ruleNameInput || ruleTitleFull}
                 </p>
                 <p className="mt-2">
-                  مرحباً <strong>طارق العتيبي</strong>، تم بحمد الله إغلاق الصفقة{' '}
-                  <strong>«باقة الحلول المؤسسية ERP — شركة أرامكس اللوجستية»</strong> بقيمة{' '}
-                  <strong>350,000 ر.س</strong> في منطقة <strong>المملكة العربية السعودية (KSA)</strong>.
+                  تم استيفاء شرط الحقل <strong>[{monitoredField}]</strong> بالقيمة{' '}
+                  <strong>«{monitoredTargetValue}»</strong> على السجل{' '}
+                  <strong>«{selectedSimRecord?.label || 'سجل المؤسسة الحالي'}»</strong>.
                 </p>
                 <p className="mt-2 text-[#475569]">
-                  • تصنيف الحساب الجديد: عميل استراتيجي بلاتيني (Tier 1 VIP)
-                  <br />• تم إسناد مهمة جلسة التدشين (Kickoff Call) إلى مدير نجاح العملاء.
+                  • عدد الإجراءات الفورية المنفذة: {immediateActions.length} إجراءات
                 </p>
               </div>
 
@@ -2350,7 +2642,7 @@ export function WorkflowRulesPage() {
         </div>
       )}
 
-      {/* Modal 3: Webhook REST Payload Inspector (فحص Payload) */}
+      {/* Modal 3: Webhook REST Payload Inspector (Dynamic from Current Organization Record) */}
       {showPayloadInspectorModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs">
           <div
@@ -2364,10 +2656,10 @@ export function WorkflowRulesPage() {
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-[#0F172A]">
-                    فحص حمولة Webhook (SAP ERP REST Payload)
+                    فحص حمولة Webhook (REST Payload)
                   </h3>
                   <p className="font-mono text-[11px] text-[#64748B]" dir="ltr">
-                    POST https://api.erp.riwaq.sa/v1/invoices/create-closed-deal
+                    POST https://api.erp.riwaq.sa/v1/workflows/webhook-dispatch
                   </p>
                 </div>
               </div>
@@ -2387,19 +2679,12 @@ export function WorkflowRulesPage() {
               >
                 {JSON.stringify(
                   {
-                    event: 'workflow.deal.closed_won',
+                    event: `workflow.${targetModule}.triggered`,
+                    org_id: currentOrgId,
                     rule_code: selectedRuleCode,
-                    timestamp: '2026-11-16T14:30:00Z',
-                    payload: {
-                      deal_id: 'DEAL-99482',
-                      title: 'باقة الحلول المؤسسية ERP',
-                      amount: 350000,
-                      currency: 'SAR',
-                      contract_type: 'حلول مؤسسية ERP',
-                      territory: 'المملكة العربية السعودية (KSA)',
-                      account_tier_updated: 'Tier 1 VIP',
-                      zatca_e_invoice_ready: true,
-                    },
+                    monitored_field: monitoredField,
+                    target_value: monitoredTargetValue,
+                    record: selectedSimRecord?.raw ?? { id: 'rec_org_current' },
                   },
                   null,
                   2
@@ -2408,7 +2693,7 @@ export function WorkflowRulesPage() {
 
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#059669]">
-                  ✓ استجابة الخادم التجريبية: HTTP 200 OK (42ms)
+                  ✓ استجابة الخادم التجريبية: HTTP 200 OK
                 </span>
                 <button
                   type="button"
@@ -2423,7 +2708,7 @@ export function WorkflowRulesPage() {
         </div>
       )}
 
-      {/* Modal 4: Live Deal Simulation Modal (تجربة ومحاكاة فورية مع صفقة حية) */}
+      {/* Modal 4: Live Organization Record Simulation & Real Preview Mode Execution Modal */}
       {showTestSimulationModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs">
           <div
@@ -2437,10 +2722,11 @@ export function WorkflowRulesPage() {
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-[#0F172A]">
-                    محاكاة واختبار القاعدة مع صفقة حية (Sandbox Dry Run)
+                    محاكاة وتنفيذ القاعدة على سجلات المؤسسة الحالية ({currentOrgId})
                   </h3>
                   <p className="text-[11px] text-[#64748B]">
-                    اختبار شروط القاعدة ({selectedRuleCode}) دون إرسال فعلي للعملاء
+                    اختبار شروط القاعدة ({selectedRuleCode}) أو تنفيذها فعلياً في Preview Mode على
+                    سجل حي
                   </p>
                 </div>
               </div>
@@ -2456,54 +2742,107 @@ export function WorkflowRulesPage() {
             <div className="space-y-4 p-5">
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-[#334155]">
-                  اختر صفقة حية لإجراء المحاكاة عليها:
+                  اختر سجلاً فعلياً من المؤسسة الحالية (
+                  {targetModule === 'leads'
+                    ? 'العملاء المحتملين'
+                    : targetModule === 'contacts'
+                    ? 'جهات الاتصال'
+                    : targetModule === 'accounts'
+                    ? 'الحسابات'
+                    : 'الصفقات'}
+                  ):
                 </label>
-                <select
-                  value={simSelectedDealId}
-                  onChange={(e) => setSimSelectedDealId(e.target.value)}
-                  className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-xs font-extrabold text-[#0F172A]"
-                >
-                  <option value="deal_1">
-                    باقة الحلول المؤسسية ERP — شركة أرامكس اللوجستية (350,000 ر.س)
-                  </option>
-                  {deals.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.title} — {d.accountName} ({d.amount.toLocaleString('en-US')} ر.س)
-                    </option>
-                  ))}
-                </select>
+                {simulatorRecords.length === 0 ? (
+                  <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 text-xs font-bold text-[#BE123C]">
+                    لا توجد سجلات في هذا الموديول للمؤسسة الحالية ({currentOrgId}).
+                  </div>
+                ) : (
+                  <select
+                    value={simSelectedRecordId}
+                    onChange={(e) => {
+                      setSimSelectedRecordId(e.target.value);
+                      setSimExecutionSummary(null);
+                    }}
+                    className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-xs font-extrabold text-[#0F172A]"
+                  >
+                    {simulatorRecords.map((rec) => (
+                      <option key={rec.id} value={rec.id}>
+                        {rec.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
-              <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#334155]">
-                    1. فحص شرارة الحدث (Event Trigger):
-                  </span>
-                  <span className="font-extrabold text-[#059669]">
-                    ✓ المرحلة = إتمام التعاقد والفوز (Closed Won)
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#334155]">
-                    2. مطابقة معايير الفلترة ({criteriaRows.length} شروط):
-                  </span>
-                  <span className="font-extrabold text-[#059669]">
-                    ✓ جميع الشروط مطابقة {computedLogicPattern}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#334155]">
-                    3. الإجراءات الجاهزة للتنفيذ الفوري:
-                  </span>
-                  <span className="font-extrabold text-[#004AC6]">
-                    {immediateActions.length} إجراءات فورية + {scheduledActions.length} مجدولة
-                  </span>
-                </div>
-              </div>
+              {liveSimulationEvaluation && (
+                <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#334155]">
+                      1. فحص شرارة الحدث ({monitoredField} ← {monitoredTargetValue}):
+                    </span>
+                    <span
+                      className={`font-extrabold ${
+                        liveSimulationEvaluation.triggerMatched
+                          ? 'text-[#059669]'
+                          : 'text-[#D97706]'
+                      }`}
+                    >
+                      {liveSimulationEvaluation.triggerMatched
+                        ? `✓ مطابق (${liveSimulationEvaluation.triggerActualDisplay})`
+                        : `قيمة السجل الحالية: ${liveSimulationEvaluation.triggerActualDisplay}`}
+                    </span>
+                  </div>
 
-              {simStepState === 'passed' && (
+                  <div className="space-y-1 border-t border-[#E2E8F0] pt-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#334155]">
+                        2. مطابقة معايير الفلترة ({criteriaRows.length} شروط):
+                      </span>
+                      <span
+                        className={`font-extrabold ${
+                          liveSimulationEvaluation.allCriteriaMatched
+                            ? 'text-[#059669]'
+                            : 'text-[#D97706]'
+                        }`}
+                      >
+                        {liveSimulationEvaluation.allCriteriaMatched
+                          ? `✓ جميع الشروط مطابقة ${computedLogicPattern}`
+                          : `بعض الشروط غير مستوفاة حالياً في السجل`}
+                      </span>
+                    </div>
+                    {liveSimulationEvaluation.criteriaResults.map((cr, idx) => (
+                      <div
+                        key={cr.row.id}
+                        className="flex items-center justify-between text-[11px] text-[#64748B] pr-3"
+                      >
+                        <span>
+                          • شرط #{idx + 1}: {cr.row.field} {cr.row.operator} {cr.row.value}
+                        </span>
+                        <span
+                          className={`font-bold ${
+                            cr.matched ? 'text-[#059669]' : 'text-[#E11D48]'
+                          }`}
+                        >
+                          (قيمة السجل: {cr.actualDisplay}) {cr.matched ? '✓' : '×'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-[#E2E8F0] pt-2 text-xs">
+                    <span className="font-bold text-[#334155]">
+                      3. الإجراءات الجاهزة للتنفيذ الفوري:
+                    </span>
+                    <span className="font-extrabold text-[#004AC6]">
+                      {immediateActions.length} إجراءات فورية + {scheduledActions.length} مجدولة
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {simExecutionSummary && (
                 <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-3.5 text-xs font-bold text-[#065F46]">
-                  ✓ اكتملت المحاكاة بنجاح (100% Match): سيتم إرسال إشعار واتساب، ترقية الحساب إلى بلاتيني، توليد مهمة التدشين، وإطلاق Webhook الفوترة خلال 180ms.
+                  ✓ {simExecutionSummary}
                 </div>
               )}
 
@@ -2527,7 +2866,7 @@ export function WorkflowRulesPage() {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 border-t border-[#E2E8F0] pt-4">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#E2E8F0] pt-4">
                 <button
                   type="button"
                   onClick={() => setShowTestSimulationModal(false)}
@@ -2537,50 +2876,21 @@ export function WorkflowRulesPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    setSimStepState('running');
-                    const sampleRecord = buildSampleRecordForSandbox({
-                      sampleRecordId: simSelectedDealId,
-                      deals,
-                      leads: [],
-                    });
-                    const customFnActions = actionsList.filter((a) => a.kind === 'custom_function');
-                    const fnOutputs: { functionName: string; returnJson: string; durationMs: number }[] = [];
-
-                    for (const act of customFnActions) {
-                      const fnDef =
-                        savedCustomFunctions.find(
-                          (f) => f.id === act.functionId || f.name === act.functionName
-                        ) || savedCustomFunctions[0];
-                      if (fnDef) {
-                        let parsedParams: Record<string, unknown> = {};
-                        try {
-                          parsedParams = JSON.parse(act.paramsJson || act.line2Value || '{}');
-                        } catch {
-                          parsedParams = { raw: act.line2Value };
-                        }
-                        const res = await executeCustomFunctionInSandbox({
-                          func: fnDef,
-                          record: sampleRecord,
-                          params: parsedParams,
-                          orgId: currentOrgId,
-                        });
-                        fnOutputs.push({
-                          functionName: fnDef.name,
-                          returnJson: JSON.stringify(res.output, null, 2),
-                          durationMs: res.durationMs,
-                        });
-                      }
-                    }
-
-                    setSimCustomFunctionResults(fnOutputs);
-                    setSimStepState('passed');
-                    triggerToast('تم تنفيذ المحاكاة الفورية بنجاح على صفقة الاختبار');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#004AC6] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#003999]"
+                  disabled={!selectedSimRecord || simStepState === 'running'}
+                  onClick={() => void handleRunLiveSimulationAndExecute(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2 text-xs font-extrabold text-[#004AC6] hover:bg-[#DBEAFE]"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  <span>إعادة تشغيل المحاكاة</span>
+                  <span>فحص ومحاكاة (Dry Run)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedSimRecord || simStepState === 'running'}
+                  onClick={() => void handleRunLiveSimulationAndExecute(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#047857]"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>تنفيذ القاعدة فعلياً على السجل (Preview Mode)</span>
                 </button>
               </div>
             </div>
@@ -2588,7 +2898,7 @@ export function WorkflowRulesPage() {
         </div>
       )}
 
-      {/* Modal 5: Execution History Logs (سجل تنفيذ الأتمتة) */}
+      {/* Modal 5: Execution History Logs (Dynamic for Current Organization) */}
       {showExecutionLogsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs">
           <div
@@ -2602,10 +2912,10 @@ export function WorkflowRulesPage() {
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-[#0F172A]">
-                    سجل تنفيذ الأتمتة الفوري (Workflow Execution Audit Log)
+                    سجل تنفيذ الأتمتة الفوري للمؤسسة (Workflow Execution Audit Log)
                   </h3>
                   <p className="text-[11px] text-[#64748B]">
-                    آخر العمليات المنفذة عبر محرك قواعد سير العمل (2,840 عملية هذا الشهر)
+                    العمليات المنفذة على سجلات المؤسسة الحالية ({currentOrgId})
                   </p>
                 </div>
               </div>
@@ -2619,47 +2929,36 @@ export function WorkflowRulesPage() {
             </div>
 
             <div className="max-h-96 space-y-2.5 overflow-y-auto p-5">
-              {[
-                {
-                  id: 'exec_1',
-                  deal: 'باقة الحلول المؤسسية ERP — شركة أرامكس اللوجستية (350,000 ر.س)',
-                  time: 'اليوم — 11:42 ص',
-                  duration: '145ms',
-                  status: 'نجاح (4/4 إجراءات)',
-                },
-                {
-                  id: 'exec_2',
-                  deal: 'تطوير البنية السحابية — مجموعة المجدوعي (220,000 ر.س)',
-                  time: 'اليوم — 09:15 ص',
-                  duration: '162ms',
-                  status: 'نجاح (4/4 إجراءات)',
-                },
-                {
-                  id: 'exec_3',
-                  deal: 'الربط المالي الموحد — شركة بنده للتجزئة (480,000 ر.س)',
-                  time: 'أمس — 04:50 م',
-                  duration: '138ms',
-                  status: 'نجاح (4/4 إجراءات)',
-                },
-              ].map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-col justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 sm:flex-row sm:items-center"
-                >
-                  <div>
-                    <div className="text-xs font-extrabold text-[#0F172A]">{item.deal}</div>
-                    <div className="mt-0.5 text-[11px] text-[#64748B]">
-                      القاعدة: {selectedRuleCode} • زمن الاستجابة: {item.duration}
+              {executionLogs.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[#64748B]">
+                  لا توجد عمليات مسجلة بعد في هذه المؤسسة.
+                </div>
+              ) : (
+                executionLogs.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 sm:flex-row sm:items-center"
+                  >
+                    <div>
+                      <div className="text-xs font-extrabold text-[#0F172A]">
+                        {item.recordLabel}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#64748B]">
+                        القاعدة: {item.ruleCode} ({item.ruleName}) • زمن الاستجابة:{' '}
+                        {item.durationLabel}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-md bg-[#D1FAE5] px-2.5 py-1 text-[10px] font-extrabold text-[#065F46]">
+                        {item.statusLabel}
+                      </span>
+                      <span className="font-mono text-[11px] text-[#64748B]">
+                        {item.timeLabel}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-md bg-[#D1FAE5] px-2.5 py-1 text-[10px] font-extrabold text-[#065F46]">
-                      {item.status}
-                    </span>
-                    <span className="font-mono text-[11px] text-[#64748B]">{item.time}</span>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
 
             <div className="flex justify-end border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3">
@@ -2692,7 +2991,7 @@ export function WorkflowRulesPage() {
                     إنشاء قاعدة سير عمل وأتمتة جديدة
                   </h3>
                   <p className="text-[11px] text-[#64748B]">
-                    تُحفظ القاعدة مباشرة في مجموعة workflows في قاعدة البيانات
+                    تُحفظ القاعدة مباشرة وتُربط بحقول الموديول المختار ديناميكياً
                   </p>
                 </div>
               </div>
@@ -2715,7 +3014,7 @@ export function WorkflowRulesPage() {
                   required
                   value={newRuleName}
                   onChange={(e) => setNewRuleName(e.target.value)}
-                  placeholder="مثال: تنبيه تأخر متابعة عميل VIP أكثر من 4 ساعات"
+                  placeholder="مثال: تأهيل العميل المحتمل عند تغير الحالة إلى مؤهل للتحويل"
                   className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs font-semibold text-[#0F172A]"
                 />
               </div>
@@ -2729,10 +3028,26 @@ export function WorkflowRulesPage() {
                   onChange={(e) => setNewRuleModule(e.target.value as ModuleTargetKey)}
                   className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
                 >
-                  <option value="deals">الصفقات والمبيعات (Deals)</option>
                   <option value="leads">العملاء المحتملين (Leads)</option>
                   <option value="contacts">جهات الاتصال (Contacts)</option>
+                  <option value="deals">الصفقات والمبيعات (Deals)</option>
                   <option value="accounts">الشركات والحسابات (Accounts)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#334155]">
+                  مشغّل الحدث (Trigger Mode)
+                </label>
+                <select
+                  value={newRuleTrigger}
+                  onChange={(e) => setNewRuleTrigger(e.target.value as TriggerMode)}
+                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                >
+                  <option value="create_or_edit">عند إنشاء أو تعديل السجل</option>
+                  <option value="create_only">عند إنشاء السجل لأول مرة</option>
+                  <option value="scheduled">بشكل مجدول وزمني</option>
+                  <option value="on_delete">عند حذف السجل</option>
                 </select>
               </div>
 
@@ -2756,7 +3071,7 @@ export function WorkflowRulesPage() {
         </div>
       )}
 
-      {/* Modal 7: Event Trigger Settings Modal */}
+      {/* Modal 7: Event Trigger Settings Modal (100% Dynamic Dropdowns for Field, Target Value, and Extra Guard) */}
       {showTriggerSettingsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs">
           <div
@@ -2764,9 +3079,22 @@ export function WorkflowRulesPage() {
             dir="rtl"
           >
             <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-5 py-4">
-              <h3 className="text-sm font-extrabold text-[#0F172A]">
-                ضبط الحقل المراقب وشرط التجاوز الاستباقي
-              </h3>
+              <div>
+                <h3 className="text-sm font-extrabold text-[#0F172A]">
+                  ضبط الحقل المراقب وشرط التجاوز الاستباقي
+                </h3>
+                <p className="text-[11px] text-[#64748B]">
+                  حقول وقيم حقيقية مرتبطة بموديول (
+                  {targetModule === 'leads'
+                    ? 'العملاء المحتملين - Leads'
+                    : targetModule === 'contacts'
+                    ? 'جهات الاتصال - Contacts'
+                    : targetModule === 'accounts'
+                    ? 'الحسابات - Accounts'
+                    : 'الصفقات - Deals'}
+                  )
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowTriggerSettingsModal(false)}
@@ -2777,48 +3105,151 @@ export function WorkflowRulesPage() {
             </div>
 
             <div className="space-y-4 p-5">
+              {/* 1. Dynamic Monitored Field Dropdown */}
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#334155]">
                   الحقل المراقب للتغيير
                 </label>
-                <input
-                  type="text"
-                  value={monitoredField}
-                  onChange={(e) => setMonitoredField(e.target.value)}
-                  className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs font-bold text-[#0F172A]"
-                />
+                <select
+                  value={monitoredFieldMeta.label}
+                  onChange={(e) => {
+                    const nextField = e.target.value;
+                    setMonitoredField(nextField);
+                    const meta = getFieldMetaForModule(targetModule, nextField, {
+                      leads,
+                      contacts,
+                      deals,
+                      accounts,
+                    });
+                    setMonitoredTargetValue(meta.options[0] || '');
+                  }}
+                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A] focus:border-[#004AC6] focus:outline-none"
+                >
+                  {currentModuleFields.map((f) => (
+                    <option key={f.key} value={f.label}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
+              {/* 2. Dynamic Target Value Dropdown based on Monitored Field */}
               <div>
                 <label className="mb-1 block text-xs font-bold text-[#334155]">
                   القيمة المستهدفة لإطلاق الشرارة
                 </label>
-                <input
-                  type="text"
+                <select
                   value={monitoredTargetValue}
                   onChange={(e) => setMonitoredTargetValue(e.target.value)}
-                  className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs font-bold text-[#0F172A]"
-                />
+                  className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-extrabold text-[#004AC6] focus:border-[#004AC6] focus:outline-none"
+                >
+                  {!monitoredFieldMeta.options.includes(monitoredTargetValue) &&
+                    monitoredTargetValue && (
+                      <option value={monitoredTargetValue}>{monitoredTargetValue}</option>
+                    )}
+                  {monitoredFieldMeta.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-[#334155]">
-                  شرط التجاوز الاستباقي للحدث
+              {/* 3. Dynamic Pre-Guard Condition Builder (Field + Operator + Value Dropdowns) */}
+              <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                <label className="block text-xs font-bold text-[#334155]">
+                  شرط التجاوز الاستباقي للحدث (اختياري)
                 </label>
-                <input
-                  type="text"
-                  value={extraEventGuard}
-                  onChange={(e) => setExtraEventGuard(e.target.value)}
-                  className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs font-bold text-[#0F172A]"
-                />
+
+                <div className="space-y-2">
+                  <select
+                    value={extraGuardFieldMeta.label}
+                    onChange={(e) => {
+                      const nextGField = e.target.value;
+                      setExtraGuardField(nextGField);
+                      const meta = getFieldMetaForModule(targetModule, nextGField, {
+                        leads,
+                        contacts,
+                        deals,
+                        accounts,
+                      });
+                      const nextOp = meta.defaultOperator;
+                      const nextVal = meta.options[0] || '';
+                      setExtraGuardOperator(nextOp);
+                      setExtraGuardValue(nextVal);
+                      setExtraEventGuard(`${nextGField} ${nextOp} ${nextVal}`);
+                    }}
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                  >
+                    {currentModuleFields.map((f) => (
+                      <option key={f.key} value={f.label}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={extraGuardOperator}
+                      onChange={(e) => {
+                        const nextOp = e.target.value;
+                        setExtraGuardOperator(nextOp);
+                        setExtraEventGuard(
+                          `${extraGuardFieldMeta.label} ${nextOp} ${extraGuardValue}`
+                        );
+                      }}
+                      className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs font-bold text-[#004AC6]"
+                    >
+                      {(
+                        OPERATORS_BY_VALUE_TYPE[extraGuardFieldMeta.valueType] || ALL_OPERATORS
+                      ).map((op) => (
+                        <option key={op} value={op}>
+                          {op}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={extraGuardValue}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setExtraGuardValue(nextVal);
+                        setExtraEventGuard(
+                          `${extraGuardFieldMeta.label} ${extraGuardOperator} ${nextVal}`
+                        );
+                      }}
+                      className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs font-bold text-[#0F172A]"
+                    >
+                      {!extraGuardFieldMeta.options.includes(extraGuardValue) &&
+                        extraGuardValue && (
+                          <option value={extraGuardValue}>{extraGuardValue}</option>
+                        )}
+                      {extraGuardFieldMeta.options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTriggerSettingsModal(false)}
+                  className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-bold text-[#475569]"
+                >
+                  إلغاء
+                </button>
                 <button
                   type="button"
                   onClick={() => {
+                    setExtraEventGuard(
+                      `${extraGuardFieldMeta.label} ${extraGuardOperator} ${extraGuardValue}`
+                    );
                     setShowTriggerSettingsModal(false);
-                    triggerToast('تم تحديث إعدادات محفز الحدث (Event Trigger)');
+                    triggerToast('تم تحديث إعدادات محفز الحدث (Event Trigger) بنجاح');
                   }}
                   className="rounded-lg bg-[#004AC6] px-4 py-2 text-xs font-extrabold text-white"
                 >

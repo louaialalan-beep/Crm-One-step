@@ -49,6 +49,12 @@ import {
 import { CHANNEL_LABELS } from '../utils/leadsLogic';
 import { CreateContactDealModal } from '../components/contacts/CreateContactDealModal';
 import { getArabicInitials } from '../components/leads/LeadChannelIcon';
+import EntityEmailTimelineTab from '../components/email/EntityEmailTimelineTab';
+import {
+  getEntityEmailMessages,
+  sendEntityEmailReply,
+  type EmailMessageItem,
+} from '../services/emailService';
 
 const TOUCHPOINT_CHANNELS: TouchpointChannel[] = [
   'واتساب',
@@ -144,8 +150,12 @@ export const ContactDetailPage: React.FC = () => {
     openInboxForContact,
     softDeleteContacts,
     users,
+    blueprints,
     quickReplies,
+    currentOrgId,
   } = useCrm();
+
+  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email'>('touchpoints');
 
   const activeContactOwners = useMemo(() => {
     const fromUsers = users
@@ -176,6 +186,50 @@ export const ContactDetailPage: React.FC = () => {
   const canUpdateContact = activeProfile?.modulePermissions?.contacts?.update ?? true;
   const canDeleteContact = activeProfile?.modulePermissions?.contacts?.delete ?? true;
 
+  // Only lock Contact Status behind a Blueprint if the organization has an active, custom Blueprint for Contacts
+  const activeCustomContactBlueprint = useMemo(() => {
+    const ctxCustom = (blueprints ?? []).find(
+      (bp) =>
+        bp.active &&
+        (bp.module.includes('جهات الاتصال') || bp.module.toLowerCase().includes('contact'))
+    );
+    if (ctxCustom) return ctxCustom;
+    try {
+      const savedRaw = localStorage.getItem(`riwaq_zoho_blueprints_v2_${currentOrgId}`);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (Array.isArray(parsed)) {
+          const customSaved = parsed.find(
+            (b: { id?: string; active?: boolean; module?: string }) =>
+              b.active &&
+              (b.module?.includes('جهات الاتصال') || b.module?.toLowerCase().includes('contact'))
+          );
+          if (customSaved) {
+            return {
+              id: customSaved.id || 'custom_contact_bp',
+              ownerId: contact?.ownerId ?? '',
+              org_id: currentOrgId,
+              name: customSaved.name || 'بلوبرينت مخصص لجهات الاتصال',
+              module: customSaved.module || 'جهات الاتصال',
+              active: true,
+              stagesCount: Array.isArray(customSaved.stages) ? customSaved.stages.length : 4,
+              stageSteps: Array.isArray(customSaved.stages)
+                ? customSaved.stages
+                    .filter((s: { onCanvas?: boolean }) => s.onCanvas !== false)
+                    .map((s: { title: string }) => s.title)
+                : undefined,
+            };
+          }
+        }
+      }
+    } catch {
+      // ignore localStorage read errors
+    }
+    return null;
+  }, [blueprints, contact?.ownerId, currentOrgId]);
+
+  const isLockedByCustomContactBlueprint = Boolean(activeCustomContactBlueprint);
+
   const [copiedId, setCopiedId] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
@@ -198,6 +252,12 @@ export const ContactDetailPage: React.FC = () => {
 
   const [chatText, setChatText] = useState('');
   const [chatChannel, setChatChannel] = useState<InboxMessage['channel']>('whatsapp');
+
+  const [emailMessages, setEmailMessages] = useState<EmailMessageItem[]>([]);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
 
   const [draftPhone, setDraftPhone] = useState('');
   const [draftEmail, setDraftEmail] = useState('');
@@ -241,7 +301,19 @@ export const ContactDetailPage: React.FC = () => {
     } else {
       setChatChannel('whatsapp');
     }
-  }, [contact]);
+
+    const uid = contact.leadUniqueId ?? contact.id;
+    const targetEmail = (contact.email || 'client@enterprise-sa.com').trim();
+    setEmailTo(targetEmail);
+    setEmailSubject(`متابعة الأعمال وعروض الأسعار — (${uid})`);
+    void getEntityEmailMessages({
+      orgId: currentOrgId,
+      leadUid: uid,
+      leadId: contact.id,
+      customerEmail: targetEmail,
+      customerName: contact.fullName,
+    }).then((list) => setEmailMessages(list));
+  }, [contact, currentOrgId]);
 
   const matchedOriginLead = useMemo(() => {
     if (!contact) return null;
@@ -435,6 +507,35 @@ export const ContactDetailPage: React.FC = () => {
     }
   };
 
+  const handleSendWidgetEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailTo.trim() || !emailSubject.trim() || !emailBody.trim()) return;
+    setEmailSending(true);
+    try {
+      const created = await sendEntityEmailReply({
+        orgId: currentOrgId,
+        leadUid: permanentUuid,
+        leadId: contact.id,
+        toEmail: emailTo.trim(),
+        subject: emailSubject.trim(),
+        bodyText: emailBody.trim(),
+      });
+      setEmailMessages((prev) => [created, ...prev]);
+      await addContactTouchpoint(contact.id, {
+        channel: 'بريد إلكتروني',
+        campaign: emailSubject.trim(),
+        summary: `إرسال بريد إلكتروني إلى ${emailTo.trim()}: ${emailSubject.trim()}`,
+        eventType: 'رسالة بريد صادرة (SMTP)',
+      });
+      setEmailBody('');
+      showSaved();
+    } catch {
+      setErrorNotice('تعذر إرسال البريد الإلكتروني.');
+    } finally {
+      setEmailSending(false);
+    }
+  };
+
   const resolveDealLastTouchSource = (dealId: string, dealLeadUniqueId?: string): string => {
     const dealSpecificTp = contactTouchpoints.find(
       (tp) => tp.relatedEntityType === 'deal' && tp.relatedEntityId === dealId
@@ -529,12 +630,42 @@ export const ContactDetailPage: React.FC = () => {
                   </Link>
                 )}
 
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${STATUS_PILL_STYLE[activeStatus]}`}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                  <span>{activeStatus}</span>
-                </span>
+                {statusAccess !== 'hidden' && (
+                  <div className="inline-flex items-center gap-1.5">
+                    <label
+                      htmlFor="contact-header-status-select"
+                      className="text-[11px] font-bold text-[#475569]"
+                    >
+                      الحالة:
+                    </label>
+                    <select
+                      id="contact-header-status-select"
+                      aria-label="الحالة"
+                      value={activeStatus}
+                      disabled={
+                        !canUpdateContact ||
+                        statusAccess === 'read_only' ||
+                        isLockedByCustomContactBlueprint
+                      }
+                      onChange={(e) =>
+                        void commitPatch({ contactStatus: e.target.value as ContactStatus })
+                      }
+                      className={`rounded-full border px-3 py-1 text-[11px] font-bold focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 cursor-pointer disabled:opacity-65 ${STATUS_PILL_STYLE[activeStatus]}`}
+                    >
+                      {CONTACT_STATUSES.map((st) => (
+                        <option key={st} value={st} className="bg-[#FFFFFF] text-[#0F172A]">
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                    {isLockedByCustomContactBlueprint && (
+                      <span className="inline-flex items-center gap-1 rounded bg-[#EFF6FF] border border-[#BFDBFE] px-2 py-0.5 text-[10px] font-bold text-[#2563EB]">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>Blueprint: {activeCustomContactBlueprint?.name}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Tags Row directly below name */}
@@ -961,7 +1092,7 @@ export const ContactDetailPage: React.FC = () => {
                 </div>
               )}
 
-              {/* 8. Status & Classification (FLS) */}
+              {/* 8. Status & Classification (FLS + Direct Dropdown by default unless locked by custom Blueprint) */}
               {statusAccess !== 'hidden' && (
                 <div
                   className={`rounded-xl border bg-[#FFFFFF] px-3.5 py-2.5 focus-within:border-[#2563EB] ${
@@ -970,19 +1101,35 @@ export const ContactDetailPage: React.FC = () => {
                       : 'border-[#E2E8F0]'
                   }`}
                 >
-                  <label className="flex items-center gap-1 text-[11px] text-[#64748B]">
-                    <span>حالة وتصنيف العميل</span>
-                    {statusAccess === 'read_only' && (
-                      <Lock className="h-2.5 w-2.5 text-[#D97706]" />
+                  <label className="flex items-center justify-between gap-1 text-[11px] text-[#64748B]">
+                    <span className="inline-flex items-center gap-1">
+                      <span>الحالة (حالة وتصنيف العميل)</span>
+                      {(statusAccess === 'read_only' || isLockedByCustomContactBlueprint) && (
+                        <Lock className="h-2.5 w-2.5 text-[#D97706]" />
+                      )}
+                    </span>
+                    {isLockedByCustomContactBlueprint ? (
+                      <span className="text-[10px] font-bold text-[#2563EB]">
+                        مقفل بـ Blueprint نشط
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-[#059669]">
+                        تغيير مباشر
+                      </span>
                     )}
                   </label>
                   <select
+                    aria-label="حقل الحالة"
                     value={activeStatus}
-                    disabled={!canUpdateContact || statusAccess === 'read_only'}
+                    disabled={
+                      !canUpdateContact ||
+                      statusAccess === 'read_only' ||
+                      isLockedByCustomContactBlueprint
+                    }
                     onChange={(e) =>
                       void commitPatch({ contactStatus: e.target.value as ContactStatus })
                     }
-                    className="mt-0.5 w-full bg-transparent text-[13px] font-bold text-[#059669] focus:outline-none disabled:opacity-75"
+                    className="mt-0.5 w-full bg-transparent text-[13px] font-bold text-[#059669] focus:outline-none disabled:opacity-75 cursor-pointer"
                   >
                     {CONTACT_STATUSES.map((st) => (
                       <option key={st} value={st} className="text-[#0F172A]">
@@ -1218,154 +1365,178 @@ export const ContactDetailPage: React.FC = () => {
             )}
           </section>
 
-          {/* Card 3: سجل الدخول والمصادر — Touchpoints Subform */}
+          {/* Card 3: سجل الدخول والمصادر + البريد الإلكتروني */}
           <section className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
-              <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('touchpoints')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'touchpoints'
+                      ? 'bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
                   <Globe className="h-4 w-4" />
-                </span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-[14px] font-bold text-[#0F172A]">
-                      سجل الدخول والمصادر (Touchpoints)
-                    </h2>
-                    <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-bold text-[#2563EB] tabular-nums">
-                      {contactTouchpoints.length} نقاط اتصال
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#64748B]">
-                    تتبع رحلة العميل الكاملة ونقاط الاتصال الإعلانية ونسب التحويل
-                  </p>
-                </div>
+                  <span>سجل الدخول والمصادر ({contactTouchpoints.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('email')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'email'
+                      ? 'bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Mail className="h-4 w-4" />
+                  <span>البريد الإلكتروني ({emailMessages.length})</span>
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setTpOpen((p) => !p)}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 text-[12px] font-semibold text-[#334155] hover:border-[#2563EB] hover:text-[#2563EB] whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>تسجيل نقطة دخول يدوية</span>
-              </button>
+              {activeTimelineTab === 'touchpoints' && (
+                <button
+                  type="button"
+                  onClick={() => setTpOpen((p) => !p)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 text-[12px] font-semibold text-[#334155] hover:border-[#2563EB] hover:text-[#2563EB] whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>تسجيل نقطة دخول يدوية</span>
+                </button>
+              )}
             </div>
 
-            {tpOpen && (
-              <form
-                onSubmit={handleAddTouchpoint}
-                className="border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs"
-              >
-                <select
-                  value={tpChannel}
-                  onChange={(e) => setTpChannel(e.target.value as TouchpointChannel)}
-                  className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[#0F172A]"
-                >
-                  {TOUCHPOINT_CHANNELS.map((ch) => (
-                    <option key={ch} value={ch}>
-                      {ch}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  maxLength={140}
-                  value={tpCampaign}
-                  onChange={(e) => setTpCampaign(e.target.value)}
-                  placeholder="اسم الحملة أو المصدر..."
-                  className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[#0F172A]"
+            {activeTimelineTab === 'email' ? (
+              <div className="p-4">
+                <EntityEmailTimelineTab
+                  orgId={currentOrgId}
+                  leadUid={permanentUuid}
+                  leadId={contact.id}
+                  customerName={contact.fullName}
+                  customerEmail={contact.email}
                 />
-                <input
-                  type="text"
-                  maxLength={300}
-                  value={tpSummary}
-                  onChange={(e) => setTpSummary(e.target.value)}
-                  placeholder="ملخص التفاعل (مثال: طلب عرض مالي)..."
-                  className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[#0F172A] sm:col-span-2"
-                />
-                <div className="sm:col-span-4 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTpOpen(false)}
-                    className="h-8 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 text-xs font-medium text-[#475569]"
-                  >
-                    إلغاء
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!tpSummary.trim() && !tpCampaign.trim()}
-                    className="h-8 rounded-lg bg-[#2563EB] px-3.5 text-xs font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
-                  >
-                    حفظ نقطة الدخول
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {contactTouchpoints.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#64748B]">
-                لا توجد نقاط دخول مسجلة حتى الآن لهذا العميل.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-right text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B]">
-                      <th className="px-4 py-2.5 whitespace-nowrap">التاريخ والوقت</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">القناة</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">الحملة الإعلانية</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">معرف الإعلان (Ad ID / CAPI)</th>
-                      <th className="px-3 py-2.5 whitespace-nowrap">وسوم UTM</th>
-                      <th className="px-4 py-2.5 whitespace-nowrap">نوع التفاعل</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F1F5F9]">
-                    {contactTouchpoints.map((tp, idx) => {
-                      const badgeCls =
-                        TOUCHPOINT_BADGE_STYLE[tp.channel] ??
-                        'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]';
-                      const isFirstTouch = idx === contactTouchpoints.length - 1;
-                      return (
-                        <tr key={tp.id} className="hover:bg-[#F8FAFC]/80">
-                          <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                            <span className="block font-semibold text-[#0F172A]">
-                              {tp.occurredAt}
-                            </span>
-                            {isFirstTouch && (
-                              <span className="text-[10px] font-bold text-[#2563EB]">
-                                First-Touch
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}
-                            >
-                              {tp.channel}
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 font-semibold text-[#0F172A]">
-                            {tp.campaign || contact.primarySource || 'تفاعل مباشر'}
-                          </td>
-                          <td
-                            className="px-3 py-3 font-mono text-[11px] text-[#2563EB] tabular-nums"
-                            dir="ltr"
-                          >
-                            {tp.adId || '—'}
-                          </td>
-                          <td className="px-3 py-3" dir="ltr">
-                            <span className="inline-block rounded bg-[#F8FAFC] border border-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
-                              {tp.utmSource || 'direct'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-[#334155]">
-                            {tp.summary || tp.eventType || 'تواصل مباشر'}
-                          </td>
+              <>
+                {tpOpen && (
+                  <form
+                    onSubmit={handleAddTouchpoint}
+                    className="border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs"
+                  >
+                    <select
+                      value={tpChannel}
+                      onChange={(e) => setTpChannel(e.target.value as TouchpointChannel)}
+                      className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[#0F172A]"
+                    >
+                      {TOUCHPOINT_CHANNELS.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={tpCampaign}
+                      onChange={(e) => setTpCampaign(e.target.value)}
+                      placeholder="اسم الحملة أو المصدر..."
+                      className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[#0F172A]"
+                    />
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={tpSummary}
+                      onChange={(e) => setTpSummary(e.target.value)}
+                      placeholder="ملخص التفاعل (مثال: طلب عرض مالي)..."
+                      className="h-9 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-2.5 text-[#0F172A] sm:col-span-2"
+                    />
+                    <div className="sm:col-span-4 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTpOpen(false)}
+                        className="h-8 rounded-lg border border-[#CBD5E1] bg-[#FFFFFF] px-3 text-xs font-medium text-[#475569]"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!tpSummary.trim() && !tpCampaign.trim()}
+                        className="h-8 rounded-lg bg-[#2563EB] px-3.5 text-xs font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
+                      >
+                        حفظ نقطة الدخول
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {contactTouchpoints.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-[#64748B]">
+                    لا توجد نقاط دخول مسجلة حتى الآن لهذا العميل.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-right text-xs">
+                      <thead>
+                        <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold text-[#64748B]">
+                          <th className="px-4 py-2.5 whitespace-nowrap">التاريخ والوقت</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">القناة</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">الحملة الإعلانية</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">معرف الإعلان (Ad ID / CAPI)</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">وسوم UTM</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap">نوع التفاعل</th>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F5F9]">
+                        {contactTouchpoints.map((tp, idx) => {
+                          const badgeCls =
+                            TOUCHPOINT_BADGE_STYLE[tp.channel] ??
+                            'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]';
+                          const isFirstTouch = idx === contactTouchpoints.length - 1;
+                          return (
+                            <tr key={tp.id} className="hover:bg-[#F8FAFC]/80">
+                              <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                                <span className="block font-semibold text-[#0F172A]">
+                                  {tp.occurredAt}
+                                </span>
+                                {isFirstTouch && (
+                                  <span className="text-[10px] font-bold text-[#2563EB]">
+                                    First-Touch
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${badgeCls}`}
+                                >
+                                  {tp.channel}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 font-semibold text-[#0F172A]">
+                                {tp.campaign || contact.primarySource || 'تفاعل مباشر'}
+                              </td>
+                              <td
+                                className="px-3 py-3 font-mono text-[11px] text-[#2563EB] tabular-nums"
+                                dir="ltr"
+                              >
+                                {tp.adId || '—'}
+                              </td>
+                              <td className="px-3 py-3" dir="ltr">
+                                <span className="inline-block rounded bg-[#F8FAFC] border border-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
+                                  {tp.utmSource || 'direct'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-[#334155]">
+                                {tp.summary || tp.eventType || 'تواصل مباشر'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
             )}
           </section>
         </div>
@@ -1528,15 +1699,29 @@ export const ContactDetailPage: React.FC = () => {
             {/* Chat Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#ECFDF5] text-[#059669] shrink-0">
-                  <MessageCircle className="h-4 w-4" />
+                <span
+                  className={`flex h-8 w-8 items-center justify-center rounded-full shrink-0 ${
+                    chatChannel === 'email'
+                      ? 'bg-[#EFF6FF] text-[#2563EB]'
+                      : 'bg-[#ECFDF5] text-[#059669]'
+                  }`}
+                >
+                  {chatChannel === 'email' ? (
+                    <Mail className="h-4 w-4" />
+                  ) : (
+                    <MessageCircle className="h-4 w-4" />
+                  )}
                 </span>
                 <div className="min-w-0">
                   <h2 className="text-[13px] font-bold text-[#0F172A] truncate">
-                    المحادثة المباشرة الموحدة
+                    {chatChannel === 'email'
+                      ? 'سجل رسائل البريد الإلكتروني (IMAP/SMTP)'
+                      : 'المحادثة المباشرة الموحدة'}
                   </h2>
                   <p className="font-mono text-[11px] text-[#64748B] tabular-nums truncate" dir="ltr">
-                    {contact.phone || CHANNEL_LABELS[contact.channel ?? 'whatsapp']}
+                    {chatChannel === 'email'
+                      ? emailTo
+                      : contact.phone || CHANNEL_LABELS[contact.channel ?? 'whatsapp']}
                   </p>
                 </div>
               </div>
@@ -1569,7 +1754,11 @@ export const ContactDetailPage: React.FC = () => {
             <div className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#EEF2FF]/75 px-3.5 py-2 text-[11px] shrink-0">
               <div className="flex items-center gap-1.5 min-w-0 text-[#334155]">
                 <Zap className="h-3.5 w-3.5 text-[#4F46E5] shrink-0" />
-                <span className="truncate font-medium">تم دمج سجل المحادثة تلقائياً بالمعرف</span>
+                <span className="truncate font-medium">
+                  {chatChannel === 'email'
+                    ? 'سجل البريد الموحد مرتبط بالمعرف'
+                    : 'تم دمج سجل المحادثة تلقائياً بالمعرف'}
+                </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <span className="rounded bg-[#FFFFFF] border border-[#C7D2FE] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2563EB] tabular-nums">
@@ -1581,150 +1770,273 @@ export const ContactDetailPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Scrollable Chat History */}
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#F8FAFC]/70">
-              {/* Inbound messages first, or chronological order */}
-              {contactMessages.length === 0 ? (
-                <>
-                  <div className="flex flex-col items-start">
-                    <span className="mb-1 text-[10px] text-[#94A3B8]">
-                      مرحلة الاستفسار الأول • {contact.primarySource || contact.fullName}
-                    </span>
-                    <div className="max-w-[90%] rounded-2xl rounded-tr-sm border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-xs leading-relaxed text-[#0F172A]">
-                      <p>
-                        {contact.lastMessageSnippet ||
-                          'سجل المحادثات جاهز — أرسل رسالة عبر واتساب أو استخدم قوالب "/" السريعة بالأسفل.'}
-                      </p>
+            {chatChannel === 'email' ? (
+              <>
+                {/* Email Messages History */}
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-[#F8FAFC]/70">
+                  {emailMessages.length === 0 ? (
+                    <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-3.5 text-xs text-[#475569]">
+                      لا توجد رسائل بريد إلكتروني مسجلة بعد — استخدم نموذج الإرسال بالأسفل لإرسال رسالة عبر SMTP.
                     </div>
-                  </div>
-                  {/* Conversion Milestone Banner */}
-                  <div className="flex justify-center py-0.5">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-1 text-[10px] font-semibold text-[#059669]">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" />
-                      <span>
-                        تم تحويل السجل بنجاح لجهة اتصال وصفقة تجارية
-                        {matchedOriginLead?.convertedAt ? ` (${matchedOriginLead.convertedAt})` : ''}
-                      </span>
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* Conversion Milestone Banner */}
-                  <div className="flex justify-center py-0.5">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-1 text-[10px] font-semibold text-[#059669]">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" />
-                      <span>
-                        تم تحويل السجل بنجاح لجهة اتصال وصفقة تجارية
-                        {matchedOriginLead?.convertedAt ? ` (${matchedOriginLead.convertedAt})` : ''}
-                      </span>
-                    </span>
-                  </div>
-
-                  {[...contactMessages].reverse().map((m) => {
-                    const outbound = m.direction === 'outbound';
-                    return (
-                      <div
-                        key={m.id}
-                        className={`flex flex-col ${outbound ? 'items-end' : 'items-start'}`}
-                      >
-                        <span className="mb-1 text-[10px] text-[#94A3B8] tabular-nums">
-                          {m.timestampLabel} — {outbound ? m.senderName : m.campaign || m.senderName}
-                        </span>
+                  ) : (
+                    emailMessages.map((em) => {
+                      const isOutbound = em.direction === 'outbound';
+                      return (
                         <div
-                          className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                            outbound
-                              ? 'rounded-tl-sm bg-[#2563EB] text-[#FFFFFF]'
-                              : 'rounded-tr-sm border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A]'
+                          key={em.id}
+                          className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                            isOutbound
+                              ? 'border-[#BFDBFE] bg-[#EFF6FF]/60'
+                              : 'border-[#E2E8F0] bg-[#FFFFFF]'
                           }`}
                         >
-                          <p>{m.body}</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                isOutbound
+                                  ? 'bg-[#2563EB] text-[#FFFFFF]'
+                                  : 'bg-[#F1F5F9] text-[#334155]'
+                              }`}
+                            >
+                              {isOutbound ? 'صادر (SMTP)' : 'وارد (IMAP)'}
+                            </span>
+                            <span className="text-[10px] text-[#64748B] tabular-nums" dir="ltr">
+                              {new Date(em.created_at).toLocaleString('ar-SA', {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <p className="font-bold text-[#0F172A]">{em.subject}</p>
+                          <p className="text-[11px] text-[#64748B]">
+                            <span>من: </span>
+                            <span className="font-mono" dir="ltr">
+                              {em.from_email}
+                            </span>
+                            {' • '}
+                            <span>إلى: </span>
+                            <span className="font-mono" dir="ltr">
+                              {em.to_email}
+                            </span>
+                          </p>
+                          <p className="text-[#334155] whitespace-pre-line leading-relaxed border-t border-[#E2E8F0]/70 pt-1.5">
+                            {em.body_text}
+                          </p>
                         </div>
-                        {outbound && (
-                          <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#2563EB]">
-                            <CheckCheck className="h-3 w-3" />
-                            <span>تمت القراءة</span>
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </>
-              )}
-            </div>
-
-            {/* Bottom Pinned Quick Replies + Send Box */}
-            <div className="shrink-0 border-t border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2">
-              {showSlashPalette && (
-                <div className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-1.5 shadow-md space-y-1">
-                  {activeQuickReplies.map((qr) => (
-                    <button
-                      key={qr.command}
-                      type="button"
-                      onClick={() => setChatText(qr.template)}
-                      className="flex w-full items-center justify-between rounded px-2 py-1 text-right text-[11px] hover:bg-[#EFF6FF]"
-                    >
-                      <span className="font-bold text-[#2563EB]">{qr.command}</span>
-                      <span className="text-[#475569]">{qr.label}</span>
-                    </button>
-                  ))}
+                      );
+                    })
+                  )}
                 </div>
-              )}
 
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <span className="text-[10px] font-semibold text-[#64748B] whitespace-nowrap shrink-0">
-                  ردود سريعة:
-                </span>
-                {activeQuickReplies.map((qr) => (
-                  <button
-                    key={qr.command}
-                    type="button"
-                    onClick={() => setChatText(qr.template)}
-                    className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-semibold text-[#2563EB] hover:border-[#BFDBFE] hover:bg-[#EFF6FF] whitespace-nowrap shrink-0"
-                  >
-                    {qr.command}
-                  </button>
-                ))}
-              </div>
-
-              <form onSubmit={handleSendChat} className="flex items-center gap-1.5 w-full">
-                <button
-                  type="button"
-                  onClick={() => setChatText((p) => (p ? p : '/'))}
-                  title="إدراج قالب سريع"
-                  className="flex h-9 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F8FAFC] shrink-0"
+                {/* Email Send Form (إلى، الموضوع، النص) */}
+                <form
+                  onSubmit={handleSendWidgetEmail}
+                  className="shrink-0 border-t border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2"
                 >
-                  <Paperclip className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChatText((p) => `${p} 👋`.trimStart())}
-                  title="إدراج تعبير"
-                  className="hidden sm:flex h-9 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F8FAFC] shrink-0"
-                >
-                  <Smile className="h-4 w-4" />
-                </button>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#475569] mb-0.5">
+                      إلى (البريد الإلكتروني)
+                    </label>
+                    <input
+                      type="email"
+                      dir="ltr"
+                      required
+                      value={emailTo}
+                      onChange={(e) => setEmailTo(e.target.value)}
+                      placeholder="client@company.sa"
+                      aria-label="إلى"
+                      className="h-8 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-mono text-[#0F172A] focus:bg-[#FFFFFF] focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#475569] mb-0.5">
+                      الموضوع
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={emailSubject}
+                      onChange={(e) => setEmailSubject(e.target.value)}
+                      placeholder="موضوع الرسالة..."
+                      aria-label="الموضوع"
+                      className="h-8 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:bg-[#FFFFFF] focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#475569] mb-0.5">
+                      النص
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={emailBody}
+                      onChange={(e) => setEmailBody(e.target.value)}
+                      placeholder="اكتب نص رسالة البريد الإلكتروني..."
+                      aria-label="النص"
+                      className="w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-2 text-xs leading-relaxed text-[#0F172A] focus:bg-[#FFFFFF] focus:border-[#2563EB] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={emailSending || !emailTo.trim() || !emailSubject.trim() || !emailBody.trim()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-xs font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
+                    >
+                      <span>{emailSending ? 'جاري الإرسال...' : 'إرسال البريد'}</span>
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </form>
+              </>
+            ) : (
+              <>
+                {/* Scrollable Chat History */}
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#F8FAFC]/70">
+                  {contactMessages.length === 0 ? (
+                    <>
+                      <div className="flex flex-col items-start">
+                        <span className="mb-1 text-[10px] text-[#94A3B8]">
+                          مرحلة الاستفسار الأول • {contact.primarySource || contact.fullName}
+                        </span>
+                        <div className="max-w-[90%] rounded-2xl rounded-tr-sm border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-xs leading-relaxed text-[#0F172A]">
+                          <p>
+                            {contact.lastMessageSnippet ||
+                              'سجل المحادثات جاهز — أرسل رسالة عبر واتساب أو استخدم قوالب "/" السريعة بالأسفل.'}
+                          </p>
+                        </div>
+                      </div>
+                      {/* Conversion Milestone Banner */}
+                      <div className="flex justify-center py-0.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-1 text-[10px] font-semibold text-[#059669]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          <span>
+                            تم تحويل السجل بنجاح لجهة اتصال وصفقة تجارية
+                            {matchedOriginLead?.convertedAt ? ` (${matchedOriginLead.convertedAt})` : ''}
+                          </span>
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {/* Conversion Milestone Banner */}
+                      <div className="flex justify-center py-0.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3 py-1 text-[10px] font-semibold text-[#059669]">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          <span>
+                            تم تحويل السجل بنجاح لجهة اتصال وصفقة تجارية
+                            {matchedOriginLead?.convertedAt ? ` (${matchedOriginLead.convertedAt})` : ''}
+                          </span>
+                        </span>
+                      </div>
 
-                <input
-                  type="text"
-                  maxLength={2000}
-                  value={chatText}
-                  onChange={(e) => setChatText(e.target.value)}
-                  placeholder="اكتب رداً أو رسالة واتساب مباشرة..."
-                  aria-label="اكتب رداً أو رسالة واتساب مباشرة"
-                  className="h-9 flex-1 min-w-0 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:bg-[#FFFFFF] focus:border-[#2563EB] focus:outline-none"
-                />
+                      {[...contactMessages].reverse().map((m) => {
+                        const outbound = m.direction === 'outbound';
+                        return (
+                          <div
+                            key={m.id}
+                            className={`flex flex-col ${outbound ? 'items-end' : 'items-start'}`}
+                          >
+                            <span className="mb-1 text-[10px] text-[#94A3B8] tabular-nums">
+                              {m.timestampLabel} — {outbound ? m.senderName : m.campaign || m.senderName}
+                            </span>
+                            <div
+                              className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                                outbound
+                                  ? 'rounded-tl-sm bg-[#2563EB] text-[#FFFFFF]'
+                                  : 'rounded-tr-sm border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A]'
+                              }`}
+                            >
+                              <p>{m.body}</p>
+                            </div>
+                            {outbound && (
+                              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#2563EB]">
+                                <CheckCheck className="h-3 w-3" />
+                                <span>تمت القراءة</span>
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
 
-                <button
-                  type="submit"
-                  disabled={!chatText.trim()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-xs font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-45 whitespace-nowrap shrink-0"
-                >
-                  <span>إرسال</span>
-                  <Send className="h-3.5 w-3.5" />
-                </button>
-              </form>
-            </div>
+                {/* Bottom Pinned Quick Replies + Send Box */}
+                <div className="shrink-0 border-t border-[#E2E8F0] bg-[#FFFFFF] p-3 space-y-2">
+                  {showSlashPalette && (
+                    <div className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] p-1.5 shadow-md space-y-1">
+                      {activeQuickReplies.map((qr) => (
+                        <button
+                          key={qr.command}
+                          type="button"
+                          onClick={() => setChatText(qr.template)}
+                          className="flex w-full items-center justify-between rounded px-2 py-1 text-right text-[11px] hover:bg-[#EFF6FF]"
+                        >
+                          <span className="font-bold text-[#2563EB]">{qr.command}</span>
+                          <span className="text-[#475569]">{qr.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <span className="text-[10px] font-semibold text-[#64748B] whitespace-nowrap shrink-0">
+                      ردود سريعة:
+                    </span>
+                    {activeQuickReplies.map((qr) => (
+                      <button
+                        key={qr.command}
+                        type="button"
+                        onClick={() => setChatText(qr.template)}
+                        className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-semibold text-[#2563EB] hover:border-[#BFDBFE] hover:bg-[#EFF6FF] whitespace-nowrap shrink-0"
+                      >
+                        {qr.command}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleSendChat} className="flex items-center gap-1.5 w-full">
+                    <button
+                      type="button"
+                      onClick={() => setChatText((p) => (p ? p : '/'))}
+                      title="إدراج قالب سريع"
+                      className="flex h-9 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F8FAFC] shrink-0"
+                    >
+                      <Paperclip className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChatText((p) => `${p} 👋`.trimStart())}
+                      title="إدراج تعبير"
+                      className="hidden sm:flex h-9 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F8FAFC] shrink-0"
+                    >
+                      <Smile className="h-4 w-4" />
+                    </button>
+
+                    <input
+                      type="text"
+                      maxLength={2000}
+                      value={chatText}
+                      onChange={(e) => setChatText(e.target.value)}
+                      placeholder="اكتب رداً أو رسالة واتساب مباشرة..."
+                      aria-label="اكتب رداً أو رسالة واتساب مباشرة"
+                      className="h-9 flex-1 min-w-0 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:bg-[#FFFFFF] focus:border-[#2563EB] focus:outline-none"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={!chatText.trim()}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-xs font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-45 whitespace-nowrap shrink-0"
+                    >
+                      <span>إرسال</span>
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                </div>
+              </>
+            )}
           </section>
         </div>
       </div>

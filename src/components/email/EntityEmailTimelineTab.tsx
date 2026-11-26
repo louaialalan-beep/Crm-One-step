@@ -41,7 +41,7 @@ export default function EntityEmailTimelineTab({
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [showComposer, setShowComposer] = useState(false);
+  const [showComposer, setShowComposer] = useState(true);
 
   const [toEmail, setToEmail] = useState(resolvedEmail);
   const [ccEmail, setCcEmail] = useState('');

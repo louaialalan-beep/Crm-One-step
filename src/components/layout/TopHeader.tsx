@@ -125,9 +125,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 sm:gap-4 lg:gap-6 border-b border-[#E2E8F0] bg-[#FFFFFF] px-3 sm:px-4 lg:px-6 overflow-visible">
-        {/* Right Side (RTL start): Mobile menu + Crm-One-step Identity + Organization Switcher + Breadcrumb / Search trigger */}
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 overflow-visible">
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-[#E2E8F0] bg-[#FFFFFF] px-3 sm:px-4 lg:px-5 overflow-visible">
+        {/* Right Side (RTL start): Mobile menu + Crm-One-step Identity + Organization Switcher + Breadcrumb + Flexible Search trigger */}
+        <div className="flex flex-1 items-center gap-2 sm:gap-2.5 min-w-0 overflow-visible">
           <button
             type="button"
             onClick={onOpenMobileSidebar}
@@ -140,7 +140,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {/* System Name Identity Pill */}
           <span
             dir="ltr"
-            className="hidden xl:inline-flex h-8 items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 text-[11px] font-extrabold text-[#1D4ED8] shrink-0"
+            className="hidden 2xl:inline-flex h-8 items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 text-[11px] font-extrabold text-[#1D4ED8] shrink-0"
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" />
             <span>Crm-One-step</span>
@@ -153,14 +153,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               onClick={() => setOrgMenuOpen((prev) => !prev)}
               aria-expanded={orgMenuOpen}
               title="تبديل المؤسسة (عزل كامل للبيانات والصلاحيات)"
-              className="flex h-9 items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-[12px] font-bold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#FFFFFF] transition-colors max-w-[160px] sm:max-w-[200px] xl:max-w-[235px]"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-[12px] font-bold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#FFFFFF] transition-colors max-w-[145px] sm:max-w-[180px] xl:max-w-[210px]"
             >
               <Building2 className="h-3.5 w-3.5 shrink-0 text-[#004AC6]" />
               <span className="truncate">
                 {currentOrganization.name}
               </span>
               <span
-                className={`hidden xl:inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-extrabold shrink-0 ${planBadgeColor}`}
+                className={`hidden 2xl:inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-extrabold shrink-0 ${planBadgeColor}`}
               >
                 {currentOrganization.plan}
               </span>
@@ -276,33 +276,33 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <span className="font-semibold text-[#0F172A]">{routeMeta.title}</span>
           </div>
 
-          {/* Ctrl+K Command Palette Trigger — Bounded width with generous RTL end margin so it never overlaps + صفقة سريعة */}
+          {/* Ctrl+K Command Palette Trigger — flex-1 min-w-0 so it flexibly adapts whether sidebar is expanded or collapsed */}
           <button
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="فتح البحث الشامل ولوحة الأوامر في Crm-One-step"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#CBD5E1] bg-[#F8FAFC] text-[#64748B] hover:border-[#94A3B8] hover:bg-[#FFFFFF] transition-colors md:w-44 lg:w-48 xl:w-52 md:justify-between md:gap-2 md:px-2.5 text-[12px]"
+            className="flex h-9 flex-1 min-w-[36px] max-w-[260px] items-center justify-center sm:justify-between gap-2 overflow-hidden rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2 sm:px-2.5 text-[12px] text-[#64748B] hover:border-[#94A3B8] hover:bg-[#FFFFFF] transition-colors"
           >
-            <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
               <Search className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
-              <span className="hidden md:inline">
+              <span className="hidden sm:inline truncate">
                 بحث في Crm-One-step...
               </span>
             </span>
-            <kbd className="hidden lg:inline-flex items-center rounded border border-[#E2E8F0] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B] tabular-nums shrink-0" dir="ltr">
+            <kbd className="hidden xl:inline-flex items-center rounded border border-[#E2E8F0] bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B] tabular-nums shrink-0" dir="ltr">
               Ctrl+K
             </kbd>
           </button>
         </div>
 
         {/* Left Side (RTL end): Actions, Sync, Inbox, Signals, Employee Menu */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* + صفقة سريعة */}
           <button
             type="button"
             onClick={onOpenQuickDeal}
             aria-label="إضافة صفقة سريعة"
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#2563EB] px-3 text-[12px] font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-[#2563EB] px-2.5 sm:px-3 text-[12px] font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">+ صفقة سريعة</span>
@@ -311,12 +311,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
           {/* Real-time Sync Status & Preview Mode Controls */}
           {!firebaseUser && isPreviewMode ? (
-            <div className="hidden lg:inline-flex items-center gap-1.5 shrink-0">
+            <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => void signInWithGoogle()}
                 title="الترقية لتسجيل الدخول بحساب Google ومزامنة السحابة"
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 text-[11px] font-bold text-[#2563EB] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 text-[11px] font-bold text-[#2563EB] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <LogIn className="h-3.5 w-3.5 shrink-0" />
                 <span>الترقية لحساب Google</span>
@@ -328,10 +328,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   navigate('/login', { replace: true });
                 }}
                 title="الخروج من الوضع التجريبي والعودة لشاشة الدخول"
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#475569] hover:border-[#FECDD3] hover:bg-[#FFF1F2] hover:text-[#F43F5E] transition-colors whitespace-nowrap cursor-pointer"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 text-[11px] font-semibold text-[#475569] hover:border-[#FECDD3] hover:bg-[#FFF1F2] hover:text-[#F43F5E] transition-colors whitespace-nowrap cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden xl:inline">خروج من التجريبي</span>
+                <span className="hidden 2xl:inline">خروج من التجريبي</span>
               </button>
             </div>
           ) : (
