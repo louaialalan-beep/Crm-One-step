@@ -54,6 +54,7 @@ export const LeadsPage: React.FC = () => {
     leads,
     touchpoints,
     blueprints,
+    cadences,
     currentOrgId,
     firebaseUser,
     isPreviewMode,
@@ -67,6 +68,8 @@ export const LeadsPage: React.FC = () => {
     bulkCreateTasksForLeads,
     softDeleteLeads,
     addLeadTouchpoint,
+    enrollEntitiesInCadence,
+    startOutboundCall,
   } = useCrm();
 
   const [blueprintVersionTick, setBlueprintVersionTick] = useState(0);
@@ -572,13 +575,13 @@ export const LeadsPage: React.FC = () => {
           onOpenSplitView={handleOpenSplitForLead}
           onQuickChat={(leadId) => openInboxForLead(leadId)}
           onQuickCall={(lead) => {
-            void addLeadTouchpoint(lead.id, {
-              channel: 'مكالمة',
-              summary: `اتصال هاتفي صادر (${lead.phone || lead.unique_id})`,
-              eventType: 'مكالمة صادرة',
-            });
-            setToastInfo({
-              message: `تم توثيق اتصال هاتفي مع ${lead.fullName} (${lead.phone || lead.unique_id}).`,
+            startOutboundCall({
+              phone: lead.phone || '+966 50 000 0000',
+              recordId: lead.id,
+              recordType: 'lead',
+              recordName: lead.fullName,
+              leadUniqueId: lead.unique_id,
+              companyName: lead.company,
             });
           }}
           onOpenCreateLead={
@@ -663,6 +666,7 @@ export const LeadsPage: React.FC = () => {
         selectedCount={selectedIds.length}
         canUpdateLead={canUpdateLead}
         canDeleteLead={canDeleteLead}
+        cadences={cadences}
         onClearSelection={() => setSelectedIds([])}
         onMassUpdate={async (patch) => {
           await bulkUpdateLeads(selectedIds, patch);
@@ -683,6 +687,31 @@ export const LeadsPage: React.FC = () => {
             message: `تم إنشاء ${selectedIds.length} مهمة متابعة مرتبطة بالعملاء المحددين.`,
             route: '/tasks',
             routeLabel: 'عرض المهام',
+          });
+        }}
+        onBulkEnrollCadence={async (cadenceId) => {
+          const selectedLeads = leads.filter((l) => selectedIds.includes(l.id));
+          const res = await enrollEntitiesInCadence(
+            cadenceId,
+            selectedLeads.map((l) => ({
+              entity_type: 'leads',
+              entity_id: l.id,
+              entity_name: l.fullName,
+              entity_unique_id: l.unique_id,
+              entity_phone: l.phone,
+              entity_email: l.email,
+              opt_out: l.opt_out,
+            }))
+          );
+          setSelectedIds([]);
+          setToastInfo({
+            message: `تم إدراج ${res.enrolledCount} عميل محتمل في تسلسل «${res.cadenceName}»${
+              res.skippedAlreadyActive > 0
+                ? ` (تم تخطي ${res.skippedAlreadyActive} مدرج مسبقاً)`
+                : ''
+            }.`,
+            route: '/cadences',
+            routeLabel: 'عرض تسلسلات المتابعة',
           });
         }}
         onOpenMergeDuplicates={() => {

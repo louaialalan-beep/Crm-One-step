@@ -10,8 +10,10 @@ import {
   ChevronRight,
   FileSpreadsheet,
   LayoutDashboard,
+  LifeBuoy,
   MessageSquare,
   PieChart,
+  Repeat,
   Send,
   Settings,
   UserPlus,
@@ -40,6 +42,8 @@ const ICON_MAP: Record<NavModuleItem['iconName'], React.ComponentType<{ classNam
   Settings,
   MessageSquare,
   Send,
+  Repeat,
+  LifeBuoy,
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({

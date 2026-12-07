@@ -6,6 +6,7 @@ import {
   Clock,
   Filter,
   Image as ImageIcon,
+  LifeBuoy,
   Lock,
   MessageSquare,
   Paperclip,
@@ -25,6 +26,8 @@ import {
 import { useCrm } from '../context/CrmContext';
 import { activitiesService } from '../services/activitiesService';
 import type { InboxMessage } from '../types/crm';
+import { InChatAiCopilot } from '../components/ai/InChatAiCopilot';
+import { QuickCreateCaseModal } from '../components/cases/QuickCreateCaseModal';
 
 export function WhatsappInboxPage() {
   const {
@@ -52,6 +55,7 @@ export function WhatsappInboxPage() {
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [sending, setSending] = useState(false);
   const [embeddedModalOpen, setEmbeddedModalOpen] = useState(false);
+  const [createCaseOpen, setCreateCaseOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [liveWsMessages, setLiveWsMessages] = useState<InboxMessage[]>([]);
   const [attachedFile, setAttachedFile] = useState<{
@@ -599,6 +603,14 @@ export function WhatsappInboxPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCreateCaseOpen(true)}
+                    className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <LifeBuoy className="w-3.5 h-3.5" />
+                    <span>فتح تذكرة دعم</span>
+                  </button>
                   <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono">
                     WhatsApp Cloud API
                   </span>
@@ -691,6 +703,22 @@ export function WhatsappInboxPage() {
                     </button>
                   </div>
                 )}
+
+                <InChatAiCopilot
+                  conversationKey={activeConvo.uniqueId || activeConvo.id}
+                  entityType={activeConvo.isLead ? 'leads' : 'contacts'}
+                  entityId={activeConvo.id}
+                  entityName={activeConvo.name}
+                  channel={activeConvo.channel}
+                  messages={activeMessages.map((m) => ({
+                    direction: m.direction,
+                    body: m.body,
+                    senderName: m.senderName,
+                    timestampLabel: m.timestampLabel,
+                  }))}
+                  fallbackSnippet={activeConvo.lastMessage}
+                  onInsertDraft={(draft) => setReplyBody(draft)}
+                />
 
                 <form onSubmit={handleSendReply} className="flex items-center gap-2 min-w-0">
                   <input
@@ -924,6 +952,30 @@ export function WhatsappInboxPage() {
           </div>
         </div>
       )}
+      <QuickCreateCaseModal
+        open={createCaseOpen}
+        onClose={() => setCreateCaseOpen(false)}
+        onCreated={(created) =>
+          triggerToast(`تم تحويل المحادثة إلى تذكرة دعم (${created.case_number}) وتفعيل مؤقت SLA.`)
+        }
+        prefill={
+          activeConvo
+            ? {
+                origin: 'whatsapp',
+                subject: `طلب دعم عبر واتساب — ${activeConvo.name}`,
+                description: activeMessages.length
+                  ? `آخر رسالة من العميل: ${activeMessages[activeMessages.length - 1].body}`
+                  : activeConvo.lastMessage,
+                contact_id: activeConvo.isLead ? undefined : activeConvo.id.replace('contact_', ''),
+                contact_name: activeConvo.name,
+                contact_email: activeConvo.rawLead?.email,
+                contact_phone: activeConvo.phone,
+                account_name: activeConvo.company,
+                lead_unique_id: activeConvo.uniqueId,
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

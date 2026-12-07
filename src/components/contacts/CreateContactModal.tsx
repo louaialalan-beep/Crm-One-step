@@ -7,6 +7,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  ScanLine,
   Tag,
   Upload,
   UserPlus,
@@ -55,6 +56,7 @@ export const CreateContactModal: React.FC<CreateContactModalProps> = ({
     getFieldAccess,
     createContact,
     importContactsBatch,
+    openCardScanner,
   } = useCrm();
 
   const [tab, setTab] = useState<'manual' | 'csv'>(initialTab);
@@ -237,7 +239,18 @@ export const CreateContactModal: React.FC<CreateContactModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openCardScanner('contact');
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <ScanLine className="h-3.5 w-3.5 shrink-0" />
+              <span>مسح بطاقة عمل</span>
+            </button>
             <div className="inline-flex rounded-xl bg-[#F2F3FF] p-1 text-xs">
               <button
                 type="button"

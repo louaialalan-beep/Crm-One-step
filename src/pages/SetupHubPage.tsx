@@ -183,6 +183,14 @@ const SETUP_CATEGORIES: SetupCategoryCard[] = [
         path: '/settings/webforms',
         keywords: ['نماذج الويب', 'اقتناص الفرص', 'webforms'],
       },
+      {
+        id: 'telephony',
+        label: 'الهاتف السحابي والاتصالات (Cloud Telephony & VoIP)',
+        path: '/settings/telephony',
+        keywords: ['الهاتف السحابي', 'الاتصالات', 'telephony', 'voip', 'sip', 'twilio', 'unifonic', 'click to call'],
+        badgeText: 'Click-to-Call',
+        badgeTone: 'emerald',
+      },
     ],
   },
 
@@ -246,6 +254,14 @@ const SETUP_CATEGORIES: SetupCategoryCard[] = [
         keywords: ['قواعد الورك فلو', 'الورك فلو', 'workflows', 'الأتمتة'],
         badgeText: '14 قاعدة نشطة',
         badgeTone: 'emerald',
+      },
+      {
+        id: 'cadences',
+        label: 'تسلسلات المتابعة الآلية (Sales Cadences)',
+        path: '/cadences',
+        keywords: ['تسلسلات المتابعة', 'المتابعة الآلية', 'cadences', 'sales cadences', 'الأتمتة'],
+        badgeText: 'نشط',
+        badgeTone: 'blue',
       },
       {
         id: 'assignment-rules',
@@ -373,10 +389,18 @@ const SETUP_CATEGORIES: SetupCategoryCard[] = [
     id: 'ai',
     titleAr: 'الذكاء الاصطناعي والمؤشرات',
     titleEn: 'AI ENGINE',
-    countLabel: '1 محرك نشط',
+    countLabel: '2 محركات نشطة',
     iconType: 'ai',
     iconBoxStyle: 'bg-[#FFE4E6] text-[#E11D48]',
     items: [
+      {
+        id: 'ai-agent',
+        label: 'وكيل المبيعات الذكي ومساعد المحادثات (AI Agent)',
+        path: '/settings/ai-agent',
+        keywords: ['وكيل المبيعات الذكي', 'الرد الآلي', 'الذكاء الاصطناعي', 'ai agent', 'copilot', 'قاعدة المعرفة'],
+        badgeText: 'مفعل',
+        badgeTone: 'blue',
+      },
       {
         id: 'ai-scoring',
         label: 'التقييم الذكي التلقائي للعملاء',
@@ -435,7 +459,7 @@ const HIDDEN_INCOMPLETE_SETTING_IDS = new Set([
 ]);
 
 export const SetupHubPage: React.FC = () => {
-  const { profiles, users, workflows, currentOrganization, currencies } = useCrm();
+  const { profiles, users, workflows, cadences, aiAgentConfig, currentOrganization, currencies } = useCrm();
   const [searchQuery, setSearchQuery] = useState('');
   const [sandboxActive, setSandboxActive] = useState(true);
   const [recentLogOpen, setRecentLogOpen] = useState(false);
@@ -518,6 +542,22 @@ export const SetupHubPage: React.FC = () => {
               badgeText: `${Math.max(1, activeWfCount)} قاعدة نشطة`,
             };
           }
+          if (item.id === 'cadences') {
+            const activeCadCount = cadences.filter((c) => c.status === 'active').length;
+            return {
+              ...item,
+              badgeText: `${activeCadCount} تسلسلات نشطة`,
+            };
+          }
+          if (item.id === 'ai-agent') {
+            return {
+              ...item,
+              badgeText: aiAgentConfig.autoResponderEnabled ? 'الرد الآلي مفعل' : 'يدوي فقط',
+              badgeTone: (aiAgentConfig.autoResponderEnabled
+                ? 'emerald'
+                : 'slate') as SetupLinkItem['badgeTone'],
+            };
+          }
           return item;
         });
 
@@ -561,6 +601,8 @@ export const SetupHubPage: React.FC = () => {
     currentOrganization.plan,
     currencies,
     workflows,
+    cadences,
+    aiAgentConfig.autoResponderEnabled,
   ]);
 
   const usedStorageGb = 18.4;

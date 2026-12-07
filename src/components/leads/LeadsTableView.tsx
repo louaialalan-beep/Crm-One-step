@@ -32,6 +32,7 @@ import {
   type BlueprintStageNode,
 } from '../../utils/leadsBlueprintEngine';
 import type { LeadTableColumnKey } from './LeadsHeader';
+import { ClickToCallButton } from '../telephony/ClickToCallButton';
 
 interface LeadsTableViewProps {
   leads: Lead[];
@@ -479,9 +480,15 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
               <div className="grid grid-cols-2 gap-2 text-xs bg-[#f8f9ff] rounded-lg p-2.5 border border-[#e2e7ff]/60">
                 <div>
                   <span className="text-[10px] text-[#737686] block">رقم الهاتف</span>
-                  <span dir="ltr" className="font-mono font-semibold text-[#131b2e] inline-block">
-                    {lead.phone || '—'}
-                  </span>
+                  <ClickToCallButton
+                    phone={lead.phone}
+                    recordId={lead.id}
+                    recordType="lead"
+                    recordName={lead.fullName}
+                    leadUniqueId={lead.unique_id}
+                    companyName={lead.company}
+                    className="px-0 text-[11px]"
+                  />
                 </div>
                 <div>
                   <span className="text-[10px] text-[#737686] block">درجة التأهيل</span>
@@ -823,12 +830,15 @@ export const LeadsTableView: React.FC<LeadsTableViewProps> = ({
                   {/* رقم الهاتف */}
                   {isColVisible('phone') && (
                     <td className="py-2.5 px-1 whitespace-nowrap">
-                      <span
-                        className="text-[#131b2e] font-mono text-[11px] tabular-nums"
-                        dir="ltr"
-                      >
-                        {lead.phone || '—'}
-                      </span>
+                      <ClickToCallButton
+                        phone={lead.phone}
+                        recordId={lead.id}
+                        recordType="lead"
+                        recordName={lead.fullName}
+                        leadUniqueId={lead.unique_id}
+                        companyName={lead.company}
+                        className="text-[11px]"
+                      />
                     </td>
                   )}
 

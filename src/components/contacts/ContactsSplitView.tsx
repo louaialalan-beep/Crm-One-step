@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
+import { InChatAiCopilot } from '../ai/InChatAiCopilot';
 import type {
   Contact,
   ContactStatus,
@@ -154,6 +155,7 @@ export const ContactsSplitView: React.FC<ContactsSplitViewProps> = ({
     updateContactFields,
     addContactTouchpoint,
     sendInboxReply,
+    startOutboundCall,
   } = useCrm();
 
   const canUpdateContact = activeProfile?.modulePermissions?.contacts?.update ?? true;
@@ -586,14 +588,17 @@ export const ContactsSplitView: React.FC<ContactsSplitViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                void addContactTouchpoint(activeContact.id, {
-                  channel: 'مكالمة',
-                  summary: `مكالمة هاتفية مع ${activeContact.fullName}`,
-                  eventType: 'مكالمة صادرة',
-                }).then(() => onNotify?.('تم تسجيل المكالمة في سجل التفاعلات.'))
+                startOutboundCall({
+                  phone: activeContact.phone || '+966 50 000 0000',
+                  recordId: activeContact.id,
+                  recordType: 'contact',
+                  recordName: activeContact.fullName,
+                  leadUniqueId: activeContact.leadUniqueId,
+                  companyName: activeContact.accountName,
+                })
               }
-              title="تسجيل مكالمة"
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#CBD5E1] bg-[#FFFFFF] text-[#434655] hover:border-[#2563EB] hover:text-[#2563EB]"
+              title="اتصال هاتفي عبر الهاتف السحابي"
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] text-[#059669] hover:bg-[#D1FAE5]"
             >
               <Phone className="h-3.5 w-3.5" />
             </button>
@@ -1225,6 +1230,23 @@ export const ContactsSplitView: React.FC<ContactsSplitViewProps> = ({
               </button>
             ))}
           </div>
+
+          <InChatAiCopilot
+            conversationKey={activeContact.leadUniqueId || activeContact.id}
+            entityType="contacts"
+            entityId={activeContact.id}
+            entityName={activeContact.fullName}
+            channel={chatTab === 'all' ? 'whatsapp' : chatTab}
+            messages={contactMessages.map((m) => ({
+              direction: m.direction,
+              body: m.body,
+              senderName: m.senderName,
+              timestampLabel: m.timestampLabel,
+            }))}
+            fallbackSnippet={activeContact.lastMessageSnippet}
+            onInsertDraft={(draft) => setChatText(draft)}
+            compact
+          />
 
           <div className="flex items-end gap-2">
             <textarea

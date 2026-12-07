@@ -212,6 +212,14 @@ export function CampaignsPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => navigate('/settings/webforms')}
+              className="px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>نماذج الويب</span>
+            </button>
+            <button
+              type="button"
               onClick={() => triggerToast('تمت مزامنة قوالب الرسائل مع Meta Graph API بنجاح.')}
               className="px-3.5 py-2 rounded-lg bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
             >

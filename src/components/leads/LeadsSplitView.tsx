@@ -32,6 +32,7 @@ import type {
 } from '../../types/crm';
 import { CHANNEL_LABELS, isMyLead, LEAD_OWNERS } from '../../utils/leadsLogic';
 import { getArabicInitials, LeadChannelBadge } from './LeadChannelIcon';
+import { InChatAiCopilot } from '../ai/InChatAiCopilot';
 
 interface LeadsSplitViewProps {
   leads: Lead[];
@@ -141,6 +142,7 @@ export const LeadsSplitView: React.FC<LeadsSplitViewProps> = ({
     updateLeadFields,
     addLeadTouchpoint,
     sendInboxReply,
+    startOutboundCall,
   } = useCrm();
 
   const canUpdateLead = activeProfile?.modulePermissions?.leads?.update ?? true;
@@ -319,14 +321,14 @@ export const LeadsSplitView: React.FC<LeadsSplitViewProps> = ({
   };
 
   const handleQuickCall = () => {
-    void addLeadTouchpoint(activeLead.id, {
-      channel: 'مكالمة',
-      eventType: 'اتصال هاتفي صادر',
-      summary: `اتصال هاتفي مع ${activeLead.fullName} (${activeLead.phone || activeLead.unique_id})`,
+    startOutboundCall({
+      phone: activeLead.phone || '+966 50 000 0000',
+      recordId: activeLead.id,
+      recordType: 'lead',
+      recordName: activeLead.fullName,
+      leadUniqueId: activeLead.unique_id,
+      companyName: activeLead.company,
     });
-    onNotify?.(
-      `تم توثيق اتصال هاتفي مع ${activeLead.fullName} (${activeLead.phone || activeLead.unique_id}).`
-    );
   };
 
   const handleSendChat = async (e?: React.FormEvent) => {
@@ -1324,6 +1326,23 @@ export const LeadsSplitView: React.FC<LeadsSplitViewProps> = ({
               </button>
             ))}
           </div>
+
+          <InChatAiCopilot
+            conversationKey={activeLead.unique_id || activeLead.id}
+            entityType="leads"
+            entityId={activeLead.id}
+            entityName={activeLead.fullName}
+            channel={chatChannel}
+            messages={[...leadMessages].reverse().map((m) => ({
+              direction: m.direction,
+              body: m.body,
+              senderName: m.senderName,
+              timestampLabel: m.timestampLabel,
+            }))}
+            fallbackSnippet={activeLead.lastMessageSnippet}
+            onInsertDraft={(draft) => setChatText(draft)}
+            compact
+          />
 
           <form
             onSubmit={handleSendChat}

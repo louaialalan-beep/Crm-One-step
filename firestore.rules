@@ -450,7 +450,451 @@ service cloud.firestore {
         && data.retry_count is number && data.retry_count >= 0;
     }
 
-    // 4. Collection Match Blocks (All 22 Collections + admins)
+    function isValidCadence(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'name', 'description', 'targetModule', 'status',
+          'triggerRule', 'steps', 'exitRules', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'name', 'targetModule', 'status',
+          'triggerRule', 'steps', 'exitRules', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.name, 140)
+        && isOptionalStr(data, 'description', 500)
+        && data.targetModule in ['leads', 'contacts', 'deals']
+        && data.status in ['active', 'paused']
+        && data.triggerRule is map
+        && data.steps is list && data.steps.size() <= 30
+        && data.exitRules is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCadenceEnrollment(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'cadence_id', 'entity_type', 'entity_id',
+          'entity_name', 'entity_unique_id', 'entity_phone', 'entity_email',
+          'status', 'current_step_order', 'enrolled_at', 'last_step_at',
+          'next_step_due_at', 'replied', 'replied_channel', 'exit_reason',
+          'exited_at', 'enrolled_by', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'cadence_id', 'entity_type', 'entity_id',
+          'entity_name', 'status', 'current_step_order', 'enrolled_at',
+          'replied', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isValidId(data.cadence_id)
+        && data.entity_type in ['leads', 'contacts', 'deals']
+        && isValidId(data.entity_id)
+        && isNonEmptyStr(data.entity_name, 160)
+        && isOptionalStr(data, 'entity_unique_id', 40)
+        && isOptionalStr(data, 'entity_phone', 40)
+        && isOptionalStr(data, 'entity_email', 160)
+        && data.status in ['active', 'replied', 'completed', 'exited', 'paused']
+        && data.current_step_order is number
+        && data.current_step_order >= 1 && data.current_step_order <= 30
+        && isNonEmptyStr(data.enrolled_at, 60)
+        && isOptionalStr(data, 'last_step_at', 60)
+        && isOptionalStr(data, 'next_step_due_at', 60)
+        && data.replied is bool
+        && (!('replied_channel' in data) || data.replied_channel in ['whatsapp', 'instagram', 'email', 'phone'])
+        && isOptionalStr(data, 'exit_reason', 200)
+        && isOptionalStr(data, 'exited_at', 60)
+        && isOptionalStr(data, 'enrolled_by', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiAgentConfig(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'autoResponderEnabled', 'autoResponderScope',
+          'enabledChannels', 'tone', 'companyDescription', 'products',
+          'pricingFaq', 'handoverRules', 'conversationModes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'autoResponderEnabled', 'autoResponderScope',
+          'enabledChannels', 'tone', 'companyDescription', 'products',
+          'pricingFaq', 'handoverRules', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && data.autoResponderEnabled is bool
+        && data.autoResponderScope in ['after_hours', 'initial_reply', 'always']
+        && data.enabledChannels is map
+        && data.tone in ['gulf_professional', 'formal_arabic', 'friendly_concise']
+        && data.companyDescription is string && data.companyDescription.size() <= 2000
+        && data.products is list && data.products.size() <= 40
+        && data.pricingFaq is list && data.pricingFaq.size() <= 40
+        && data.handoverRules is map
+        && (!('conversationModes' in data) || data.conversationModes is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiConversationSummary(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'conversation_key', 'entity_type', 'entity_id',
+          'entity_name', 'channel', 'requirements', 'budget_or_size', 'next_step',
+          'sentiment', 'source_engine', 'message_count', 'generated_at',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'conversation_key', 'channel', 'requirements',
+          'budget_or_size', 'next_step', 'sentiment', 'source_engine',
+          'message_count', 'generated_at', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isValidId(data.conversation_key)
+        && (!('entity_type' in data) || data.entity_type in ['leads', 'contacts', 'deals', 'inbox'])
+        && isOptionalStr(data, 'entity_id', 128)
+        && isOptionalStr(data, 'entity_name', 160)
+        && isNonEmptyStr(data.channel, 40)
+        && isNonEmptyStr(data.requirements, 500)
+        && isNonEmptyStr(data.budget_or_size, 400)
+        && isNonEmptyStr(data.next_step, 500)
+        && data.sentiment in ['hot', 'interested', 'hesitant']
+        && data.source_engine in ['gemini', 'local_kb_fallback']
+        && data.message_count is number && data.message_count >= 0 && data.message_count <= 5000
+        && isNonEmptyStr(data.generated_at, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailConnection(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'user_id', 'user_name', 'provider',
+          'account_email', 'from_name', 'imap_host', 'imap_port',
+          'imap_username', 'imap_use_ssl', 'imap_folder', 'smtp_host',
+          'smtp_port', 'smtp_username', 'smtp_use_tls', 'encrypted_imap_secret',
+          'encrypted_smtp_secret', 'encrypted_oauth_token', 'has_credentials',
+          'email_signature', 'sharing_mode', 'sync_enabled',
+          'sync_interval_minutes', 'status', 'last_synced_at',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'user_id', 'user_name', 'provider',
+          'account_email', 'from_name', 'imap_host', 'imap_port',
+          'imap_username', 'imap_use_ssl', 'imap_folder', 'smtp_host',
+          'smtp_port', 'smtp_username', 'smtp_use_tls', 'has_credentials',
+          'email_signature', 'sharing_mode', 'sync_enabled',
+          'sync_interval_minutes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.user_id, 128)
+        && isNonEmptyStr(data.user_name, 160)
+        && data.provider in ['gmail', 'microsoft365', 'custom_imap_smtp']
+        && isNonEmptyStr(data.account_email, 254)
+        && isNonEmptyStr(data.from_name, 200)
+        && isNonEmptyStr(data.imap_host, 200)
+        && data.imap_port is number && data.imap_port >= 1 && data.imap_port <= 65535
+        && isNonEmptyStr(data.imap_username, 254)
+        && data.imap_use_ssl is bool
+        && isNonEmptyStr(data.imap_folder, 120)
+        && isNonEmptyStr(data.smtp_host, 200)
+        && data.smtp_port is number && data.smtp_port >= 1 && data.smtp_port <= 65535
+        && isNonEmptyStr(data.smtp_username, 254)
+        && data.smtp_use_tls is bool
+        && isOptionalStr(data, 'encrypted_imap_secret', 2000)
+        && isOptionalStr(data, 'encrypted_smtp_secret', 2000)
+        && isOptionalStr(data, 'encrypted_oauth_token', 4000)
+        && data.has_credentials is bool
+        && data.email_signature is string && data.email_signature.size() <= 2000
+        && data.sharing_mode in ['team_shared', 'private_only']
+        && data.sync_enabled is bool
+        && data.sync_interval_minutes is number && data.sync_interval_minutes >= 1 && data.sync_interval_minutes <= 120
+        && data.status in ['connected', 'disconnected', 'error']
+        && isOptionalStr(data, 'last_synced_at', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailTemplate(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'name', 'category', 'subject', 'body_text',
+          'variables', 'created_by_name', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'name', 'category', 'subject', 'body_text',
+          'variables', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.name, 160)
+        && data.category in ['quotes', 'follow_up', 'onboarding', 'general']
+        && isNonEmptyStr(data.subject, 260)
+        && isNonEmptyStr(data.body_text, 6000)
+        && data.variables is list && data.variables.size() <= 20
+        && isOptionalStr(data, 'created_by_name', 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailMessage(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'lead_uid', 'lead_id', 'contact_id', 'deal_id',
+          'customer_name', 'direction', 'from_email', 'to_email', 'cc_email',
+          'bcc_email', 'subject', 'body_text', 'body_html', 'attached_quote_id',
+          'attached_quote_number', 'attached_quote_amount', 'tracking_enabled',
+          'tracking_pixel_url', 'tracked_link_url', 'open_count', 'click_count',
+          'last_opened_at', 'last_clicked_at', 'sharing_mode', 'sender_user_id',
+          'folder', 'status', 'message_id_header', 'in_reply_to',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'lead_uid', 'direction', 'from_email', 'to_email',
+          'subject', 'body_text', 'tracking_enabled', 'open_count', 'click_count',
+          'sharing_mode', 'sender_user_id', 'folder', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.lead_uid, 64)
+        && isOptionalStr(data, 'lead_id', 128)
+        && isOptionalStr(data, 'contact_id', 128)
+        && isOptionalStr(data, 'deal_id', 128)
+        && isOptionalStr(data, 'customer_name', 180)
+        && data.direction in ['inbound', 'outbound']
+        && isNonEmptyStr(data.from_email, 254)
+        && isNonEmptyStr(data.to_email, 254)
+        && isOptionalStr(data, 'cc_email', 500)
+        && isOptionalStr(data, 'bcc_email', 500)
+        && isNonEmptyStr(data.subject, 300)
+        && isNonEmptyStr(data.body_text, 12000)
+        && isOptionalStr(data, 'body_html', 20000)
+        && isOptionalStr(data, 'attached_quote_id', 128)
+        && isOptionalStr(data, 'attached_quote_number', 80)
+        && (!('attached_quote_amount' in data) || (data.attached_quote_amount is number && data.attached_quote_amount >= 0 && data.attached_quote_amount <= 1000000000))
+        && data.tracking_enabled is bool
+        && isOptionalStr(data, 'tracking_pixel_url', 600)
+        && isOptionalStr(data, 'tracked_link_url', 800)
+        && data.open_count is number && data.open_count >= 0 && data.open_count <= 100000
+        && data.click_count is number && data.click_count >= 0 && data.click_count <= 100000
+        && isOptionalStr(data, 'last_opened_at', 80)
+        && isOptionalStr(data, 'last_clicked_at', 80)
+        && data.sharing_mode in ['team_shared', 'private_only']
+        && isNonEmptyStr(data.sender_user_id, 128)
+        && isNonEmptyStr(data.folder, 80)
+        && data.status in ['received', 'sent', 'queued', 'failed']
+        && isOptionalStr(data, 'message_id_header', 200)
+        && isOptionalStr(data, 'in_reply_to', 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebform(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'name', 'description', 'form_type', 'active',
+          'fields', 'assignment_mode', 'assigned_owner_name',
+          'auto_response_email', 'auto_response_whatsapp', 'auto_response_message',
+          'thank_you_message', 'redirect_url', 'honeypot_enabled',
+          'primary_color', 'submissions_count', 'last_submitted_at',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'name', 'form_type', 'active', 'fields',
+          'assignment_mode', 'auto_response_email', 'auto_response_whatsapp',
+          'thank_you_message', 'honeypot_enabled', 'submissions_count',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.name, 160)
+        && isOptionalStr(data, 'description', 600)
+        && data.form_type in ['web_to_lead', 'web_to_case']
+        && data.active is bool
+        && data.fields is list && data.fields.size() >= 1 && data.fields.size() <= 40
+        && data.assignment_mode in ['round_robin', 'specific_owner']
+        && isOptionalStr(data, 'assigned_owner_name', 160)
+        && data.auto_response_email is bool
+        && data.auto_response_whatsapp is bool
+        && isOptionalStr(data, 'auto_response_message', 2000)
+        && isNonEmptyStr(data.thank_you_message, 600)
+        && isOptionalStr(data, 'redirect_url', 512)
+        && data.honeypot_enabled is bool
+        && isOptionalStr(data, 'primary_color', 32)
+        && data.submissions_count is number && data.submissions_count >= 0 && data.submissions_count <= 10000000
+        && isOptionalStr(data, 'last_submitted_at', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportCase(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'case_number', 'subject', 'description',
+          'status', 'priority', 'origin', 'category', 'owner_name',
+          'contact_id', 'contact_name', 'contact_email', 'contact_phone',
+          'account_id', 'account_name', 'deal_id', 'deal_title',
+          'lead_unique_id', 'sla_due_at', 'sla_breached', 'sla_escalated_at',
+          'resolved_at', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'case_number', 'subject', 'description', 'status',
+          'priority', 'origin', 'owner_name', 'contact_name', 'contact_email',
+          'sla_due_at', 'sla_breached', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.case_number, 40)
+        && isNonEmptyStr(data.subject, 240)
+        && data.description is string && data.description.size() <= 8000
+        && data.status in ['جديدة', 'قيد المعالجة', 'بانتظار العميل', 'تم الحل', 'مغلقة']
+        && data.priority in ['عاجلة', 'عالية', 'متوسطة', 'منخفضة']
+        && data.origin in ['webform', 'portal', 'whatsapp', 'meta_chat', 'email', 'phone', 'manual']
+        && isOptionalStr(data, 'category', 120)
+        && isNonEmptyStr(data.owner_name, 160)
+        && isOptionalStr(data, 'contact_id', 128)
+        && isNonEmptyStr(data.contact_name, 180)
+        && data.contact_email is string && data.contact_email.size() <= 254
+        && isOptionalStr(data, 'contact_phone', 40)
+        && isOptionalStr(data, 'account_id', 128)
+        && isOptionalStr(data, 'account_name', 180)
+        && isOptionalStr(data, 'deal_id', 128)
+        && isOptionalStr(data, 'deal_title', 200)
+        && isOptionalStr(data, 'lead_unique_id', 64)
+        && isNonEmptyStr(data.sla_due_at, 80)
+        && data.sla_breached is bool
+        && isOptionalStr(data, 'sla_escalated_at', 80)
+        && isOptionalStr(data, 'resolved_at', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCaseComment(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'case_id', 'customer_email', 'visibility',
+          'author_role', 'author_name', 'body', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'case_id', 'visibility', 'author_role',
+          'author_name', 'body', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isValidId(data.case_id)
+        && data.visibility in ['public_reply', 'internal_note']
+        && data.author_role in ['agent', 'customer', 'system']
+        && isNonEmptyStr(data.author_name, 180)
+        && isOptionalStr(data, 'customer_email', 254)
+        && isNonEmptyStr(data.body, 6000)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidSlaPolicy(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'name', 'active', 'targets_hours',
+          'auto_escalate_on_breach', 'escalation_owner_name',
+          'warning_threshold_percent', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'name', 'active', 'targets_hours',
+          'auto_escalate_on_breach', 'escalation_owner_name',
+          'warning_threshold_percent', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isNonEmptyStr(data.name, 160)
+        && data.active is bool
+        && data.targets_hours is map
+        && data.targets_hours.keys().hasOnly(['عاجلة', 'عالية', 'متوسطة', 'منخفضة'])
+        && data.targets_hours.keys().hasAll(['عاجلة', 'عالية', 'متوسطة', 'منخفضة'])
+        && data.targets_hours['عاجلة'] is number && data.targets_hours['عاجلة'] >= 0.5 && data.targets_hours['عاجلة'] <= 720
+        && data.targets_hours['عالية'] is number && data.targets_hours['عالية'] >= 0.5 && data.targets_hours['عالية'] <= 720
+        && data.targets_hours['متوسطة'] is number && data.targets_hours['متوسطة'] >= 0.5 && data.targets_hours['متوسطة'] <= 720
+        && data.targets_hours['منخفضة'] is number && data.targets_hours['منخفضة'] >= 0.5 && data.targets_hours['منخفضة'] <= 720
+        && data.auto_escalate_on_breach is bool
+        && isNonEmptyStr(data.escalation_owner_name, 160)
+        && data.warning_threshold_percent is number && data.warning_threshold_percent >= 10 && data.warning_threshold_percent <= 99
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTelephonyConfig(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'provider', 'enabled', 'display_name',
+          'caller_id_number', 'sip_domain', 'sip_username', 'account_sid',
+          'unifonic_app_sid', 'webhook_url', 'has_credentials', 'credential_hint',
+          'encrypted_secret_blob', 'record_calls', 'auto_log_calls',
+          'screen_pop_enabled', 'status', 'last_tested_at',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'provider', 'enabled', 'display_name',
+          'caller_id_number', 'has_credentials', 'record_calls', 'auto_log_calls',
+          'screen_pop_enabled', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && data.provider in ['simulated_softphone', 'twilio', 'unifonic_voice', 'generic_sip_webrtc']
+        && data.enabled is bool
+        && isNonEmptyStr(data.display_name, 160)
+        && isNonEmptyStr(data.caller_id_number, 40)
+        && isOptionalStr(data, 'sip_domain', 200)
+        && isOptionalStr(data, 'sip_username', 160)
+        && isOptionalStr(data, 'account_sid', 160)
+        && isOptionalStr(data, 'unifonic_app_sid', 160)
+        && isOptionalStr(data, 'webhook_url', 512)
+        && data.has_credentials is bool
+        && isOptionalStr(data, 'credential_hint', 64)
+        && isOptionalStr(data, 'encrypted_secret_blob', 4000)
+        && data.record_calls is bool
+        && data.auto_log_calls is bool
+        && data.screen_pop_enabled is bool
+        && data.status in ['connected', 'disconnected', 'error']
+        && isOptionalStr(data, 'last_tested_at', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCallLog(data) {
+      return data.keys().hasOnly([
+          'ownerId', 'org_id', 'record_id', 'record_type', 'record_name',
+          'lead_unique_id', 'phone_number', 'direction', 'duration_sec',
+          'disposition', 'notes', 'recording_url', 'provider',
+          'owner_id', 'owner_name', 'follow_up_task_id', 'created_at',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll([
+          'ownerId', 'org_id', 'record_type', 'record_name', 'phone_number',
+          'direction', 'duration_sec', 'disposition', 'provider',
+          'owner_id', 'owner_name', 'created_at', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.org_id)
+        && isOptionalStr(data, 'record_id', 128)
+        && data.record_type in ['lead', 'contact', 'account', 'deal', 'case', 'unknown']
+        && isNonEmptyStr(data.record_name, 180)
+        && isOptionalStr(data, 'lead_unique_id', 64)
+        && isNonEmptyStr(data.phone_number, 40)
+        && data.direction in ['outbound', 'inbound']
+        && data.duration_sec is number && data.duration_sec >= 0 && data.duration_sec <= 86400
+        && data.disposition in ['تم الرد - مهتم', 'لا يوجد رد', 'مشغول', 'طلب معاودة الاتصال', 'رقم خاطئ']
+        && isOptionalStr(data, 'notes', 4000)
+        && isOptionalStr(data, 'recording_url', 600)
+        && data.provider in ['simulated_softphone', 'twilio', 'unifonic_voice', 'generic_sip_webrtc']
+        && isValidId(data.owner_id)
+        && isNonEmptyStr(data.owner_name, 160)
+        && isOptionalStr(data, 'follow_up_task_id', 128)
+        && isNonEmptyStr(data.created_at, 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isCustomerSelfEmail(emailField) {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && emailField is string
+        && emailField.size() > 0
+        && request.auth.token.email == emailField;
+    }
+
+    // 4. Collection Match Blocks (All 35 Collections + admins)
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && adminId == request.auth.uid;
       allow list, write: if false;
@@ -969,6 +1413,291 @@ service cloud.firestore {
         && isValidMetaWebhookLog(incoming())
         && isOwnerResource()
         && isSameTenantOrg();
+      allow delete: if isVerifiedUser() && isValidId(logId) && isOwnerResource();
+    }
+
+    match /cadences/{cadenceId} {
+      allow get: if isValidId(cadenceId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(cadenceId)
+        && isValidCadence(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(cadenceId)
+        && isValidCadence(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(cadenceId) && isOwnerResource();
+    }
+
+    match /cadence_enrollments/{enrollmentId} {
+      allow get: if isValidId(enrollmentId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(enrollmentId)
+        && isValidCadenceEnrollment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(enrollmentId)
+        && isValidCadenceEnrollment(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().cadence_id == existing().cadence_id
+        && incoming().entity_id == existing().entity_id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(enrollmentId) && isOwnerResource();
+    }
+
+    match /ai_agent_configs/{configId} {
+      allow get: if isValidId(configId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(configId)
+        && isValidAiAgentConfig(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(configId)
+        && isValidAiAgentConfig(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(configId) && isOwnerResource();
+    }
+
+    match /ai_conversation_summaries/{summaryId} {
+      allow get: if isValidId(summaryId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(summaryId)
+        && isValidAiConversationSummary(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(summaryId)
+        && isValidAiConversationSummary(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().conversation_key == existing().conversation_key
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(summaryId) && isOwnerResource();
+    }
+
+    match /email_connections/{connectionId} {
+      allow get: if isValidId(connectionId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(connectionId)
+        && isValidEmailConnection(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(connectionId)
+        && isValidEmailConnection(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(connectionId) && isOwnerResource();
+    }
+
+    match /email_templates/{templateId} {
+      allow get: if isValidId(templateId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(templateId)
+        && isValidEmailTemplate(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(templateId)
+        && isValidEmailTemplate(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(templateId) && isOwnerResource();
+    }
+
+    match /email_messages/{messageId} {
+      allow get: if isValidId(messageId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidEmailMessage(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidEmailMessage(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().lead_uid == existing().lead_uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(messageId) && isOwnerResource();
+    }
+
+    match /webforms/{formId} {
+      allow get: if isValidId(formId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(formId)
+        && isValidWebform(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(formId)
+        && isValidWebform(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(formId) && isOwnerResource();
+    }
+
+    match /cases/{caseId} {
+      allow get: if isValidId(caseId) && (
+        isOwnerResource() ||
+        ('contact_email' in resource.data && isCustomerSelfEmail(resource.data.contact_email))
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        isTokenAdmin() ||
+        ('contact_email' in resource.data && isCustomerSelfEmail(resource.data.contact_email))
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(caseId)
+        && isValidSupportCase(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(caseId)
+        && isValidSupportCase(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().case_number == existing().case_number
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(caseId) && isOwnerResource();
+    }
+
+    match /case_comments/{commentId} {
+      allow get: if isValidId(commentId) && (
+        isOwnerResource() ||
+        (
+          resource.data.visibility == 'public_reply' &&
+          'customer_email' in resource.data &&
+          isCustomerSelfEmail(resource.data.customer_email)
+        )
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        isTokenAdmin() ||
+        (
+          resource.data.visibility == 'public_reply' &&
+          'customer_email' in resource.data &&
+          isCustomerSelfEmail(resource.data.customer_email)
+        )
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidCaseComment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(commentId) && isOwnerResource();
+    }
+
+    match /sla_policies/{policyId} {
+      allow get: if isValidId(policyId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(policyId)
+        && isValidSlaPolicy(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(policyId)
+        && isValidSlaPolicy(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(policyId) && isOwnerResource();
+    }
+
+    match /telephony_configs/{configId} {
+      allow get: if isValidId(configId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(configId)
+        && isValidTelephonyConfig(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(configId)
+        && isValidTelephonyConfig(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(configId) && isOwnerResource();
+    }
+
+    match /call_logs/{logId} {
+      allow get: if isValidId(logId) && isOwnerResource();
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isTokenAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidCallLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().owner_id == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidCallLog(incoming())
+        && isOwnerResource()
+        && incoming().ownerId == existing().ownerId
+        && incoming().owner_id == existing().owner_id
+        && isSameTenantOrg()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['disposition', 'notes', 'follow_up_task_id', 'record_id', 'record_type', 'record_name', 'lead_unique_id', 'updatedAt'])
+        );
       allow delete: if isVerifiedUser() && isValidId(logId) && isOwnerResource();
     }
   }

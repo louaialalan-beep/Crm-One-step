@@ -1,20 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckSquare,
   Edit3,
   GitMerge,
+  Repeat,
   Tag,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
-import type { CrmTask, Lead, LeadStatus } from '../../types/crm';
+import type { Cadence, CrmTask, Lead, LeadStatus } from '../../types/crm';
 import { LEAD_OWNERS, LEAD_STAGES } from '../../utils/leadsLogic';
 
 interface BulkActionBarProps {
   selectedCount: number;
   canUpdateLead: boolean;
   canDeleteLead: boolean;
+  cadences?: Cadence[];
   onClearSelection: () => void;
   onMassUpdate: (patch: Partial<Lead>) => Promise<void>;
   onBulkTag: (mode: 'add' | 'remove', tag: string) => Promise<void>;
@@ -23,20 +25,23 @@ interface BulkActionBarProps {
     priority: CrmTask['priority'];
     dueDate: string;
   }) => Promise<void>;
+  onBulkEnrollCadence?: (cadenceId: string) => Promise<void>;
   onOpenMergeDuplicates: () => void;
   onSoftDeleteSelected: () => Promise<void>;
 }
 
-type ActivePopover = 'mass_update' | 'tags' | 'owner' | 'task' | null;
+type ActivePopover = 'mass_update' | 'tags' | 'owner' | 'task' | 'cadence' | null;
 
 export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   selectedCount,
   canUpdateLead,
   canDeleteLead,
+  cadences = [],
   onClearSelection,
   onMassUpdate,
   onBulkTag,
   onBulkCreateTask,
+  onBulkEnrollCadence,
   onOpenMergeDuplicates,
   onSoftDeleteSelected,
 }) => {
@@ -52,6 +57,15 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   const [taskTitle, setTaskTitle] = useState('مكالمة متابعة وتأهيل');
   const [taskPriority, setTaskPriority] = useState<CrmTask['priority']>('عالية');
   const [taskDueDate, setTaskDueDate] = useState('2026-11-18');
+  const [selectedCadenceId, setSelectedCadenceId] = useState<string>(cadences[0]?.id ?? '');
+
+  useEffect(() => {
+    if (!selectedCadenceId && cadences.length > 0) {
+      const preferred =
+        cadences.find((c) => c.targetModule === 'leads' && c.status === 'active') ?? cadences[0];
+      setSelectedCadenceId(preferred.id);
+    }
+  }, [cadences, selectedCadenceId]);
 
   if (selectedCount === 0) return null;
 
@@ -257,6 +271,50 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
               </button>
             </form>
           )}
+
+          {activePopover === 'cadence' && onBulkEnrollCadence && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!selectedCadenceId) return;
+                await onBulkEnrollCadence(selectedCadenceId);
+                setActivePopover(null);
+              }}
+              className="space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <h4 className="text-[12px] font-bold">
+                  إدراج في تسلسل متابعة آلي ({selectedCount} عميل)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setActivePopover(null)}
+                  className="text-[#64748B]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <select
+                aria-label="اختيار تسلسل المتابعة"
+                value={selectedCadenceId}
+                onChange={(e) => setSelectedCadenceId(e.target.value)}
+                className="input-control h-8 w-full px-2.5 text-[12px]"
+              >
+                {cadences.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.status === 'active' ? 'نشط' : 'متوقف'})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={!selectedCadenceId}
+                className="h-8 w-full rounded bg-[#2563EB] text-[12px] font-semibold text-[#FFFFFF] hover:bg-[#1D4ED8] disabled:opacity-50"
+              >
+                إدراج المحدد في التسلسل
+              </button>
+            </form>
+          )}
         </div>
       )}
 
@@ -312,6 +370,17 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
             <CheckSquare className="h-3.5 w-3.5 text-amber-400" />
             <span>إضافة مهمة</span>
           </button>
+
+          {onBulkEnrollCadence && cadences.length > 0 && (
+            <button
+              type="button"
+              onClick={() => togglePopover('cadence')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-sky-300 transition-colors hover:bg-slate-800 hover:text-white whitespace-nowrap"
+            >
+              <Repeat className="h-3.5 w-3.5 text-sky-400" />
+              <span>إدراج في تسلسل متابعة</span>
+            </button>
+          )}
 
           <button
             type="button"

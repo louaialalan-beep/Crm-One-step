@@ -19,6 +19,7 @@ import {
   ExternalLink,
   FileText,
   Info,
+  LifeBuoy,
   Lock,
   Mail,
   MessageCircle,
@@ -26,6 +27,7 @@ import {
   MoreVertical,
   Paperclip,
   Pencil,
+  Phone,
   Plus,
   QrCode,
   Send,
@@ -38,6 +40,7 @@ import {
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { useCrm } from '../context/CrmContext';
+import { InChatAiCopilot } from '../components/ai/InChatAiCopilot';
 import { encodeZatcaPhase1TlvBase64 } from '../services/quotesInvoicesService';
 import type {
   CrmTask,
@@ -58,6 +61,9 @@ import { formatCurrencySAR } from '../utils/formatters';
 import { BlueprintTransitionModal } from '../components/deals/BlueprintTransitionModal';
 import { getArabicInitials } from '../components/leads/LeadChannelIcon';
 import EntityEmailTimelineTab from '../components/email/EntityEmailTimelineTab';
+import { ClickToCallButton } from '../components/telephony/ClickToCallButton';
+import { RecordCallLogsPanel } from '../components/telephony/RecordCallLogsPanel';
+import { QuickCreateCaseModal } from '../components/cases/QuickCreateCaseModal';
 
 const TOUCHPOINT_CHANNELS: TouchpointChannel[] = [
   'اجتماع',
@@ -236,6 +242,7 @@ export const DealDetailPage: React.FC = () => {
     currentOrgId,
     currentOrganization,
     baseCurrency,
+    getCallLogsForRecord,
   } = useCrm();
 
   const activeDealOwners = useMemo(() => {
@@ -302,7 +309,7 @@ export const DealDetailPage: React.FC = () => {
   );
 
   const [quickEditMode, setQuickEditMode] = useState(false);
-  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email'>('touchpoints');
+  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email' | 'calls'>('touchpoints');
   const [amountDraft, setAmountDraft] = useState('');
   const [closeDateDraft, setCloseDateDraft] = useState('');
   const [ownerDraft, setOwnerDraft] = useState('');
@@ -338,6 +345,7 @@ export const DealDetailPage: React.FC = () => {
     useState<BlueprintTransitionRequirement | null>(null);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [createCaseOpen, setCreateCaseOpen] = useState(false);
 
   const [tpOpen, setTpOpen] = useState(false);
   const [tpChannel, setTpChannel] = useState<TouchpointChannel>('اجتماع');
@@ -1156,6 +1164,15 @@ export const DealDetailPage: React.FC = () => {
               >
                 <CalendarPlus className="h-3.5 w-3.5 text-[#64748B]" />
                 <span>+ مهمة / اتصال</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCreateCaseOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 text-[12px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap shrink-0"
+              >
+                <LifeBuoy className="h-3.5 w-3.5" />
+                <span>تذكرة دعم</span>
               </button>
 
               <div className="relative" ref={menuRef}>
@@ -2013,6 +2030,22 @@ export const DealDetailPage: React.FC = () => {
                     IMAP/SMTP
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('calls')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'calls'
+                      ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Phone className="h-4 w-4" />
+                  <span>المكالمات</span>
+                  <span className="rounded-full bg-[#D1FAE5] px-1.5 py-0.5 text-[10px] font-extrabold text-[#047857] tabular-nums">
+                    {getCallLogsForRecord({ recordId: deal.id, leadUniqueId: permanentRwq || deal.leadUniqueId, phone: contact?.phone }).length}
+                  </span>
+                </button>
               </div>
               {activeTimelineTab === 'touchpoints' && (
                 <div className="flex items-center gap-3 text-[11px]">
@@ -2036,8 +2069,21 @@ export const DealDetailPage: React.FC = () => {
                 orgId={currentOrgId || 'org-1'}
                 leadUid={permanentRwq || deal.leadUniqueId || 'RWQ-88410'}
                 dealId={deal.id}
+                contactId={contact?.id || deal.contactId}
                 customerName={contact?.fullName || deal.accountName}
                 customerEmail={contact?.email}
+                companyName={deal.accountName}
+                dealTitle={deal.title}
+                dealAmount={deal.amount}
+              />
+            ) : activeTimelineTab === 'calls' ? (
+              <RecordCallLogsPanel
+                recordType="deal"
+                recordId={deal.id}
+                recordName={contact?.fullName || deal.title}
+                companyName={deal.accountName}
+                leadUniqueId={permanentRwq || deal.leadUniqueId}
+                phone={contact?.phone}
               />
             ) : (
               <>
@@ -2364,12 +2410,24 @@ export const DealDetailPage: React.FC = () => {
                   <h2 className="text-[13px] font-bold text-[#0F172A] truncate">
                     محادثة واتساب مبيعات موحدة
                   </h2>
-                  <p
-                    className="font-mono text-[11px] text-[#64748B] tabular-nums truncate"
-                    dir="ltr"
-                  >
-                    {contact?.phone || deal.accountName}
-                  </p>
+                  {contact?.phone ? (
+                    <ClickToCallButton
+                      phone={contact.phone}
+                      recordId={deal.id}
+                      recordType="deal"
+                      recordName={contact.fullName || deal.title}
+                      leadUniqueId={permanentRwq || deal.leadUniqueId}
+                      companyName={deal.accountName}
+                      className="px-0 text-[11px]"
+                    />
+                  ) : (
+                    <p
+                      className="font-mono text-[11px] text-[#64748B] tabular-nums truncate"
+                      dir="ltr"
+                    >
+                      {deal.accountName}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2471,6 +2529,23 @@ export const DealDetailPage: React.FC = () => {
                 ))}
               </div>
 
+              <InChatAiCopilot
+                conversationKey={permanentRwq || deal.id}
+                entityType="deals"
+                entityId={deal.id}
+                entityName={contact?.fullName || deal.accountName || deal.title}
+                channel={chatChannel}
+                messages={[...dealMessages].reverse().map((m) => ({
+                  direction: m.direction,
+                  body: m.body,
+                  senderName: m.senderName,
+                  timestampLabel: m.timestampLabel,
+                }))}
+                fallbackSnippet={contact?.lastMessageSnippet || deal.title}
+                onInsertDraft={(draft) => setChatText(draft)}
+                compact
+              />
+
               <form onSubmit={handleSendChat} className="flex items-center gap-1.5 w-full">
                 <button
                   type="button"
@@ -2546,6 +2621,26 @@ export const DealDetailPage: React.FC = () => {
               ? 'تم إغلاق الصفقة بـ «خسارة» وتوثيق سبب الخسارة والملاحظات'
               : `تم اعتماد انتقال البلوبرينت إلى «${payload.targetStage}» وتنفيذ إجراءات الأتمتة`
           );
+        }}
+      />
+
+      <QuickCreateCaseModal
+        open={createCaseOpen}
+        onClose={() => setCreateCaseOpen(false)}
+        onCreated={(created) =>
+          setToastMsg(`تم إنشاء تذكرة الدعم (${created.case_number}) وربطها بالصفقة بنجاح`)
+        }
+        prefill={{
+          origin: 'manual',
+          deal_id: deal.id,
+          deal_title: deal.title,
+          account_id: deal.accountId !== 'unassigned' ? deal.accountId : undefined,
+          account_name: deal.accountName !== 'عميل فردي B2C' ? deal.accountName : undefined,
+          contact_id: contact?.id || deal.contactId,
+          contact_name: contact?.fullName || deal.accountName,
+          contact_email: contact?.email,
+          contact_phone: contact?.phone,
+          lead_unique_id: permanentRwq,
         }}
       />
 

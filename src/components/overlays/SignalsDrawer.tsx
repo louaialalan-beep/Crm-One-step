@@ -1,6 +1,17 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Briefcase, CheckCheck, CheckSquare, Sparkles, UserPlus, X } from 'lucide-react';
+import {
+  Bell,
+  Briefcase,
+  CheckCheck,
+  CheckSquare,
+  FileSpreadsheet,
+  LifeBuoy,
+  Mail,
+  Sparkles,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 
 interface SignalsDrawerProps {
@@ -16,6 +27,12 @@ export const SignalsDrawer: React.FC<SignalsDrawerProps> = ({ open, onClose }) =
 
   const getCategoryIcon = (category: string) => {
     switch (category) {
+      case 'case':
+        return <LifeBuoy className="h-4 w-4 text-[#DC2626]" />;
+      case 'webform':
+        return <FileSpreadsheet className="h-4 w-4 text-[#0F766E]" />;
+      case 'email':
+        return <Mail className="h-4 w-4 text-[#2563EB]" />;
       case 'deal':
         return <Briefcase className="h-4 w-4 text-[#2563EB]" />;
       case 'lead':

@@ -20,7 +20,9 @@ export interface NavModuleItem {
     | 'PieChart'
     | 'Settings'
     | 'MessageSquare'
-    | 'Send';
+    | 'Send'
+    | 'Repeat'
+    | 'LifeBuoy';
   subItems?: SubNavItem[];
 }
 
@@ -54,6 +56,18 @@ export const SIDEBAR_MODULES: NavModuleItem[] = [
     label: 'الصفقات والمبيعات',
     path: '/deals',
     iconName: 'Briefcase',
+  },
+  {
+    id: 'cadences',
+    label: 'تسلسلات المتابعة',
+    path: '/cadences',
+    iconName: 'Repeat',
+  },
+  {
+    id: 'cases',
+    label: 'الدعم والتذاكر (Cases)',
+    path: '/cases',
+    iconName: 'LifeBuoy',
   },
   {
     id: 'whatsapp_inbox',
@@ -154,6 +168,16 @@ export const ROUTE_METADATA: Record<string, RouteMeta> = {
     section: 'إدارة الإيرادات',
     description: 'خط أنابيب الفرص البيعية ومراحل التفاوض والإغلاق المتوقع.',
   },
+  '/cadences': {
+    title: 'تسلسلات المتابعة الآلية (Sales Cadences)',
+    section: 'المبيعات والأتمتة',
+    description: 'بناء وإدارة تسلسلات المتابعة متعددة القنوات مع قواعد الإدراج التلقائي والخروج الذكي.',
+  },
+  '/cases': {
+    title: 'الدعم والتذاكر (Support Cases & SLA)',
+    section: 'خدمة العملاء والدعم',
+    description: 'إدارة تذاكر الدعم الفني ومؤقتات SLA وقواعد التصعيد والربط المباشر ببوابة العملاء.',
+  },
   '/quotes': {
     title: 'عروض الأسعار',
     section: 'عروض الأسعار والفواتير',
@@ -233,6 +257,21 @@ export const ROUTE_METADATA: Record<string, RouteMeta> = {
     title: 'الأتمتة وسير العمل',
     section: 'الإعدادات والنظام',
     description: 'قواعد التشغيل التلقائي والإشعارات عند تحقق شروط السجلات.',
+  },
+  '/settings/ai-agent': {
+    title: 'وكيل المبيعات الذكي ومساعد المحادثات (AI Sales Agent)',
+    section: 'الذكاء الاصطناعي والمؤشرات',
+    description: 'تهيئة الرد الآلي الذكي، قاعدة معرفة المنشأة، نبرة الصوت، وقواعد التحويل البشري.',
+  },
+  '/settings/webforms': {
+    title: 'منشئ نماذج الويب (Webforms)',
+    section: 'الإعدادات والنظام',
+    description: 'بناء نماذج Web-to-Lead وWeb-to-Case وربطها بالحقول المخصصة وكود التضمين.',
+  },
+  '/settings/telephony': {
+    title: 'الهاتف السحابي والاتصالات (Cloud Telephony)',
+    section: 'الإعدادات والنظام',
+    description: 'إعدادات مزودي SIP وVoIP وClick-to-Call وتسجيل المكالمات والنافذة المنبثقة.',
   },
   '/settings/recycle-bin': {
     title: 'سلة المحذوفات',

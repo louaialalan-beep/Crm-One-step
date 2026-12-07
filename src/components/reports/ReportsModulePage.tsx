@@ -1155,6 +1155,7 @@ export const ReportsModulePage: React.FC = () => {
     messages: orgMessages,
     stageHistory: orgStageHistory,
     orderAttributions: orgOrderAttributions,
+    callLogs: orgCallLogs,
   } = useCrm();
   const orgCampaigns: any[] = [];
   const prefUid = firebaseUser?.uid || currentUser?.uid;
@@ -1718,6 +1719,19 @@ export const ReportsModulePage: React.FC = () => {
       ownerName: currentUser?.fullName || 'طارق العتيبي',
     }));
 
+    const liveCalls = (orgCallLogs || []).map((c) => ({
+      id: c.id,
+      leadUniqueId: c.lead_unique_id || '-',
+      contactName: c.record_name || c.phone_number,
+      direction: c.direction === 'inbound' ? 'مكالمة واردة (Inbound)' : 'مكالمة صادرة (Outbound)',
+      durationSeconds: c.duration_sec || 0,
+      outcome: c.disposition || 'تم الرد',
+      agentName: c.owner_name || currentUser?.fullName || 'طارق العتيبي',
+      ownerId: c.owner_id || 'usr-1',
+      ownerName: c.owner_name || currentUser?.fullName || 'طارق العتيبي',
+      calledAt: c.created_at,
+    }));
+
     if (currentOrgId !== 'org_riwaq_main') {
       return {
         leads: liveLeads,
@@ -1730,7 +1744,7 @@ export const ReportsModulePage: React.FC = () => {
         sales_orders: liveSalesOrders,
         invoices: liveInvoices,
         tasks: liveTasks,
-        calls: [],
+        calls: liveCalls,
         whatsapp_messages: liveMessages,
         stage_history: liveStageHistory,
         order_attributions: liveOrderAttributions,
@@ -1748,11 +1762,13 @@ export const ReportsModulePage: React.FC = () => {
       sales_orders: liveSalesOrders.length > 0 ? liveSalesOrders : base.sales_orders,
       invoices: liveInvoices.length > 0 ? liveInvoices : base.invoices,
       tasks: liveTasks.length > 0 ? liveTasks : base.tasks,
+      calls: liveCalls.length > 0 ? liveCalls : base.calls,
     };
   }, [
     currentOrgId,
     currentUser?.fullName,
     orgAccounts,
+    orgCallLogs,
     orgCampaigns,
     orgContacts,
     orgDeals,

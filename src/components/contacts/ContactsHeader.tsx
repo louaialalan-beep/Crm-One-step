@@ -10,11 +10,13 @@ import {
   Kanban,
   PlusCircle,
   Repeat,
+  ScanLine,
   Table2,
   Upload,
   UserPlus,
   Wallet,
 } from 'lucide-react';
+import { useTelephony } from '../../context/TelephonyContext';
 import type {
   ContactQuickFilterKey,
   ContactsSummaryMetrics,
@@ -60,6 +62,7 @@ export const ContactsHeader: React.FC<ContactsHeaderProps> = ({
 }) => {
   const [splitMenuOpen, setSplitMenuOpen] = useState(false);
   const splitRef = useRef<HTMLDivElement>(null);
+  const { openCardScanner } = useTelephony();
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -160,6 +163,17 @@ export const ContactsHeader: React.FC<ContactsHeaderProps> = ({
 
             {splitMenuOpen && (
               <div className="flyout-surface absolute left-0 top-11 z-40 w-56 rounded-xl py-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitMenuOpen(false);
+                    openCardScanner('contact');
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-right text-[12px] font-bold text-[#1D4ED8] hover:bg-[#EFF6FF]"
+                >
+                  <ScanLine className="h-3.5 w-3.5 text-[#2563EB]" />
+                  <span>مسح بطاقة عمل (AI OCR)</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {

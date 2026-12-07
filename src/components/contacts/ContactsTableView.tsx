@@ -39,6 +39,7 @@ import {
   resolveContactStatus,
   type ContactSortKey,
 } from '../../utils/contactsLogic';
+import { ClickToCallButton } from '../telephony/ClickToCallButton';
 
 interface ContactsTableViewProps {
   contacts: Contact[];
@@ -678,12 +679,15 @@ export const ContactsTableView: React.FC<ContactsTableViewProps> = ({
                       {/* رقم الجوال */}
                       {isColVisible('phone') && (
                         <td className="py-2.5 px-1 whitespace-nowrap">
-                          <span
-                            className="font-mono text-[10.5px] tracking-tight text-[#131b2e] tabular-nums"
-                            dir="ltr"
-                          >
-                            {contact.phone || '—'}
-                          </span>
+                          <ClickToCallButton
+                            phone={contact.phone}
+                            recordId={contact.id}
+                            recordType="contact"
+                            recordName={contact.fullName}
+                            leadUniqueId={contact.leadUniqueId}
+                            companyName={contact.accountName}
+                            className="text-[10.5px]"
+                          />
                         </td>
                       )}
 

@@ -6,6 +6,8 @@ import { CommandPalette } from '../overlays/CommandPalette';
 import { QuickDealModal } from '../overlays/QuickDealModal';
 import { InboxDrawer } from '../overlays/InboxDrawer';
 import { SignalsDrawer } from '../overlays/SignalsDrawer';
+import { FloatingSoftphoneWidget } from '../telephony/FloatingSoftphoneWidget';
+import { BusinessCardScannerModal } from '../capture/BusinessCardScannerModal';
 import { useCrm } from '../../context/CrmContext';
 
 const AUTO_COLLAPSE_EDITOR_ROUTES = new Set([
@@ -18,7 +20,7 @@ const AUTO_COLLAPSE_EDITOR_ROUTES = new Set([
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
-  const { inboxOpen, openInboxForLead, closeInbox } = useCrm();
+  const { inboxOpen, openInboxForLead, closeInbox, closeCardScanner } = useCrm();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -41,16 +43,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         setCommandPaletteOpen(false);
         setQuickDealOpen(false);
         closeInbox();
+        closeCardScanner();
         setSignalsOpen(false);
         setMobileSidebarOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeInbox]);
+  }, [closeCardScanner, closeInbox]);
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] text-[#0F172A]" dir="rtl">
+    <div className="flex min-h-screen w-full max-w-full overflow-x-clip bg-[#F8FAFC] text-[#0F172A]" dir="rtl">
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
@@ -67,8 +70,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           onOpenSignals={() => setSignalsOpen(true)}
         />
 
-        <main className="flex-1 p-4 lg:p-6">
-          <div className="w-full">{children}</div>
+        <main className="flex-1 min-w-0 p-3 sm:p-4 lg:p-6">
+          <div className="w-full min-w-0">{children}</div>
         </main>
       </div>
 
@@ -80,6 +83,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <QuickDealModal open={quickDealOpen} onClose={() => setQuickDealOpen(false)} />
       <InboxDrawer open={inboxOpen} onClose={closeInbox} />
       <SignalsDrawer open={signalsOpen} onClose={() => setSignalsOpen(false)} />
+      <FloatingSoftphoneWidget />
+      <BusinessCardScannerModal />
     </div>
   );
 };

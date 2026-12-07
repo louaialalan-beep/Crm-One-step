@@ -35,6 +35,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import { useCrm } from '../context/CrmContext';
 import type { CrmTask } from '../types/crm';
 import { UnifiedCalendarModule } from '../components/calendar/UnifiedCalendarModule';
+import { formatCallDuration } from '../utils/telephonyLogic';
 
 type ActivityKind = 'all' | 'task' | 'meeting' | 'call';
 type QuickScopeKey = 'all_sections' | 'today' | 'overdue' | 'upcoming' | 'completed';
@@ -250,6 +251,7 @@ export const ActivitiesPage: React.FC<{ defaultTab?: 'tasks' | 'activities' }> =
     toggleTaskStatus,
     openInboxForContact,
     openInboxForLead,
+    callLogs,
   } = useCrm();
 
   const [curatedByOrg, setCuratedByOrg] = useState<Record<string, ActivityRecord[]>>({
@@ -358,8 +360,28 @@ export const ActivitiesPage: React.FC<{ defaultTab?: 'tasks' | 'activities' }> =
       };
     });
 
-    return [...curatedActivities, ...dynamicFromFirestore];
-  }, [curatedActivities, tasks]);
+    const fromCallLogs: ActivityRecord[] = callLogs.map((cl) => ({
+      id: `calllog_${cl.id}`,
+      title: `${cl.direction === 'inbound' ? 'مكالمة واردة' : 'مكالمة صادرة'} — ${cl.disposition} (${formatCallDuration(cl.duration_sec)})`,
+      kind: 'call',
+      section: 'today',
+      completed: true,
+      priority: cl.disposition === 'طلب معاودة الاتصال' ? 'عالية' : 'متوسطة',
+      priorityBadgeLabel: cl.disposition,
+      rwqId: cl.lead_unique_id || cl.phone_number,
+      companyName: cl.record_name,
+      ownerName: cl.owner_name,
+      stageLabel: cl.notes ? cl.notes.slice(0, 70) : undefined,
+      timeLabel: new Date(cl.created_at).toLocaleTimeString('ar-SA', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      primaryActionType: 'sip_call',
+      isFromFirestore: true,
+    }));
+
+    return [...fromCallLogs, ...curatedActivities, ...dynamicFromFirestore];
+  }, [callLogs, curatedActivities, tasks]);
 
   const filteredActivities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

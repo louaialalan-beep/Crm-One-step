@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
+  Briefcase,
   Building2,
   Check,
   ChevronDown,
@@ -11,13 +12,17 @@ import {
   Inbox,
   LogIn,
   LogOut,
+  Mail,
   Menu,
   Network,
+  PhoneCall,
   Plus,
+  ScanLine,
   Search,
   ShieldCheck,
   Sparkles,
   UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -64,10 +69,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     exitPreviewMode,
     signInWithGoogle,
     signOutUser,
+    openCardScanner,
+    activeCall,
+    softphoneOpen,
+    setSoftphoneOpen,
   } = useCrm();
 
   const [employeeMenuOpen, setEmployeeMenuOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [showProvisionModal, setShowProvisionModal] = useState(false);
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgPlan, setNewOrgPlan] = useState<OrganizationPlan>('Enterprise');
@@ -75,6 +85,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   const menuRef = useRef<HTMLDivElement>(null);
   const orgMenuRef = useRef<HTMLDivElement>(null);
+  const quickCreateRef = useRef<HTMLDivElement>(null);
 
   const unreadMessagesCount = messages.filter((m) => m.unread).length;
   const unreadSignalsCount = signals.filter((s) => s.unread).length;
@@ -89,6 +100,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       }
       if (orgMenuRef.current && !orgMenuRef.current.contains(event.target as Node)) {
         setOrgMenuOpen(false);
+      }
+      if (quickCreateRef.current && !quickCreateRef.current.contains(event.target as Node)) {
+        setQuickCreateOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -152,11 +166,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               type="button"
               onClick={() => setOrgMenuOpen((prev) => !prev)}
               aria-expanded={orgMenuOpen}
+              aria-label={`تبديل المؤسسة (${currentOrganization.name})`}
               title="تبديل المؤسسة (عزل كامل للبيانات والصلاحيات)"
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-[12px] font-bold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#FFFFFF] transition-colors max-w-[145px] sm:max-w-[180px] xl:max-w-[210px]"
+              className="flex h-9 w-9 sm:w-auto shrink-0 items-center justify-center sm:justify-start gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] sm:px-2.5 text-[12px] font-bold text-[#0F172A] hover:border-[#94A3B8] hover:bg-[#FFFFFF] transition-colors sm:max-w-[180px] xl:max-w-[210px]"
             >
               <Building2 className="h-3.5 w-3.5 shrink-0 text-[#004AC6]" />
-              <span className="truncate">
+              <span className="hidden sm:inline truncate">
                 {currentOrganization.name}
               </span>
               <span
@@ -164,7 +179,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               >
                 {currentOrganization.plan}
               </span>
-              <ChevronDown className="h-3.5 w-3.5 text-[#64748B] shrink-0" />
+              <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-[#64748B] shrink-0" />
             </button>
 
             {orgMenuOpen && (
@@ -295,18 +310,88 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
         </div>
 
-        {/* Left Side (RTL end): Actions, Sync, Inbox, Signals, Employee Menu */}
+        {/* Left Side (RTL end): Actions, Sync, Softphone, Inbox, Signals, Employee Menu */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* + صفقة سريعة */}
+          {/* + إضافة سريعة (Quick Create Menu including Scan Business Card) */}
+          <div className="relative" ref={quickCreateRef}>
+            <button
+              type="button"
+              onClick={() => setQuickCreateOpen((prev) => !prev)}
+              aria-expanded={quickCreateOpen}
+              aria-label="قائمة الإضافة السريعة"
+              title="إضافة سريعة (مسح بطاقة عمل / صفقة)"
+              className="inline-flex h-9 w-9 sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#2563EB] px-0 sm:px-3 text-[12px] font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+            >
+              <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0" />
+              <span className="hidden sm:inline">إضافة سريعة</span>
+              <ChevronDown className="hidden sm:block h-3.5 w-3.5 shrink-0 opacity-85" />
+            </button>
+
+            {quickCreateOpen && (
+              <div
+                dir="rtl"
+                className="absolute left-0 top-11 z-50 w-64 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-right shadow-xl"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickCreateOpen(false);
+                    openCardScanner('lead');
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg bg-[#EFF6FF] px-3 py-2 text-right text-[12px] font-extrabold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors cursor-pointer"
+                >
+                  <ScanLine className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                  <div className="min-w-0">
+                    <p className="truncate">مسح بطاقة عمل (Scan Card)</p>
+                    <p className="text-[10px] font-medium text-[#3B82F6] truncate">
+                      استخراج بالذكاء الاصطناعي (AI OCR)
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickCreateOpen(false);
+                    onOpenQuickDeal();
+                  }}
+                  className="mt-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12px] font-bold text-[#0F172A] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                >
+                  <Briefcase className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                  <span>+ صفقة سريعة جديدة</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickCreateOpen(false);
+                    navigate('/leads');
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-right text-[12px] font-bold text-[#0F172A] hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                >
+                  <UserPlus className="h-4 w-4 shrink-0 text-[#10B981]" />
+                  <span>الانتقال للعملاء المحتملين</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Softphone Dock Toggle */}
           <button
             type="button"
-            onClick={onOpenQuickDeal}
-            aria-label="إضافة صفقة سريعة"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-[#2563EB] px-2.5 sm:px-3 text-[12px] font-bold text-[#FFFFFF] hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+            onClick={() => setSoftphoneOpen(!softphoneOpen)}
+            aria-label="فتح الهاتف السحابي (Softphone)"
+            title="الهاتف السحابي (Click-to-Call & Screen-Pop)"
+            className={`relative flex h-9 w-9 items-center justify-center rounded-md border transition-colors shrink-0 cursor-pointer ${
+              activeCall
+                ? 'border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]'
+                : 'border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+            }`}
           >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">+ صفقة سريعة</span>
-            <span className="sm:hidden">+ صفقة</span>
+            <PhoneCall className="h-4 w-4" />
+            {activeCall && (
+              <span className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full bg-[#10B981] ring-2 ring-white animate-pulse" />
+            )}
           </button>
 
           {/* Real-time Sync Status & Preview Mode Controls */}
@@ -506,6 +591,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                   >
                     <UserCheck className="h-4 w-4 text-[#64748B]" />
                     <span>إدارة الملفات والصلاحيات</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmployeeMenuOpen(false);
+                      navigate('/settings/email?tab=personal');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-[12px] font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
+                  >
+                    <Mail className="h-4 w-4 text-[#2563EB]" />
+                    <span>إعدادات البريد والتوقيع الشخصي</span>
                   </button>
 
                   <button

@@ -38,6 +38,9 @@ import { ConvertLeadModal } from '../components/leads/ConvertLeadModal';
 import { getArabicInitials } from '../components/leads/LeadChannelIcon';
 import { CHANNEL_LABELS, LEAD_OWNERS, LEAD_STAGES } from '../utils/leadsLogic';
 import EntityEmailTimelineTab from '../components/email/EntityEmailTimelineTab';
+import { ClickToCallButton } from '../components/telephony/ClickToCallButton';
+import { RecordCallLogsPanel } from '../components/telephony/RecordCallLogsPanel';
+import { InChatAiCopilot } from '../components/ai/InChatAiCopilot';
 import {
   getEntityEmailMessages,
   sendEntityEmailReply,
@@ -52,6 +55,7 @@ import {
   type BlueprintTransitionConfig,
 } from '../utils/leadsBlueprintEngine';
 import { LeadBlueprintTransitionModal } from '../components/leads/LeadBlueprintTransitionModal';
+import { RecordCadenceBadge } from '../components/cadences/RecordCadenceBadge';
 
 const QUICK_REPLIES: Array<{ command: string; label: string; template: string }> = [
   {
@@ -117,9 +121,10 @@ export const LeadDetailPage: React.FC = () => {
     openInboxForLead,
     softDeleteLeads,
     currentOrgId,
+    getCallLogsForRecord,
   } = useCrm();
 
-  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email'>('touchpoints');
+  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email' | 'calls'>('touchpoints');
 
   const lead = useMemo(
     () => leads.find((l) => l.id === id || l.unique_id === id) ?? null,
@@ -520,6 +525,17 @@ export const LeadDetailPage: React.FC = () => {
                       <span>تم التحويل بنجاح</span>
                     </span>
                   )}
+
+                  <RecordCadenceBadge
+                    entityType="leads"
+                    entityId={lead.id}
+                    entityName={lead.fullName}
+                    entityUniqueId={lead.unique_id}
+                    entityPhone={lead.phone}
+                    entityEmail={lead.email}
+                    optOut={lead.opt_out}
+                    onNotify={(msg) => setToastBanner(msg)}
+                  />
                 </div>
 
                 {/* Tags Row Directly Below Name */}
@@ -989,9 +1005,24 @@ export const LeadDetailPage: React.FC = () => {
 
               {/* Direct Mobile Phone */}
               <div>
-                <label className="block text-[11px] font-semibold text-[#64748B] mb-1">
-                  رقم الجوال المباشر
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-semibold text-[#64748B]">
+                    رقم الجوال المباشر
+                  </label>
+                  {lead.phone && (
+                    <ClickToCallButton
+                      phone={lead.phone}
+                      recordId={lead.id}
+                      recordType="lead"
+                      recordName={lead.fullName}
+                      leadUniqueId={lead.unique_id}
+                      companyName={lead.company}
+                      variant="button"
+                      label="اتصال فوري"
+                      className="h-6 px-2 text-[10.5px]"
+                    />
+                  )}
+                </div>
                 <div className="relative flex items-center">
                   <Phone className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[#64748B]" />
                   <input
@@ -1297,6 +1328,28 @@ export const LeadDetailPage: React.FC = () => {
                   <Mail className="h-4 w-4" />
                   <span>البريد الإلكتروني ({emailMessages.length})</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('calls')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'calls'
+                      ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Phone className="h-4 w-4" />
+                  <span>
+                    المكالمات (
+                    {
+                      getCallLogsForRecord({
+                        recordId: lead.id,
+                        leadUniqueId: lead.unique_id,
+                        phone: lead.phone,
+                      }).length
+                    }
+                    )
+                  </span>
+                </button>
               </div>
 
               {activeTimelineTab === 'touchpoints' && (
@@ -1319,6 +1372,18 @@ export const LeadDetailPage: React.FC = () => {
                   leadId={lead.id}
                   customerName={lead.fullName}
                   customerEmail={lead.email}
+                  companyName={lead.company}
+                />
+              </div>
+            ) : activeTimelineTab === 'calls' ? (
+              <div className="p-4">
+                <RecordCallLogsPanel
+                  recordId={lead.id}
+                  recordType="lead"
+                  recordName={lead.fullName}
+                  leadUniqueId={lead.unique_id}
+                  phone={lead.phone}
+                  companyName={lead.company}
                 />
               </div>
             ) : (
@@ -1823,6 +1888,23 @@ export const LeadDetailPage: React.FC = () => {
                       </button>
                     ))}
                   </div>
+
+                  <InChatAiCopilot
+                    conversationKey={lead.unique_id || lead.id}
+                    entityType="leads"
+                    entityId={lead.id}
+                    entityName={lead.fullName}
+                    channel={chatChannel}
+                    messages={[...leadMessages].reverse().map((m) => ({
+                      direction: m.direction,
+                      body: m.body,
+                      senderName: m.senderName,
+                      timestampLabel: m.timestampLabel,
+                    }))}
+                    fallbackSnippet={lead.lastMessageSnippet}
+                    onInsertDraft={(draft) => setChatText(draft)}
+                    compact
+                  />
 
                   <form onSubmit={handleSendChat} className="flex items-center gap-2">
                     <select

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   BarChart3,
   CheckCircle2,
@@ -6,15 +7,18 @@ import {
   Columns3,
   Copy,
   Download,
+  FileSpreadsheet,
   Filter,
   GitMerge,
   Kanban,
   Percent,
   PlusCircle,
+  ScanLine,
   Table2,
   Upload,
   UserPlus,
 } from 'lucide-react';
+import { useTelephony } from '../../context/TelephonyContext';
 import type { QuickFilterKey, VelocityMetrics } from '../../utils/leadsLogic';
 
 export type LeadsViewMode = 'table' | 'kanban' | 'split' | 'chart';
@@ -88,6 +92,7 @@ export const LeadsHeader: React.FC<LeadsHeaderProps> = ({
 }) => {
   const [splitMenuOpen, setSplitMenuOpen] = useState(false);
   const splitRef = useRef<HTMLDivElement>(null);
+  const { openCardScanner } = useTelephony();
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -187,7 +192,18 @@ export const LeadsHeader: React.FC<LeadsHeaderProps> = ({
             </div>
 
             {splitMenuOpen && (
-              <div className="flyout-surface absolute left-0 top-11 z-40 w-52 rounded-xl py-1.5">
+              <div className="flyout-surface absolute left-0 top-11 z-40 w-56 rounded-xl py-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitMenuOpen(false);
+                    openCardScanner('lead');
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-right text-[12px] font-bold text-[#1D4ED8] hover:bg-[#EFF6FF]"
+                >
+                  <ScanLine className="h-3.5 w-3.5 text-[#2563EB]" />
+                  <span>مسح بطاقة عمل (AI OCR)</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -210,6 +226,14 @@ export const LeadsHeader: React.FC<LeadsHeaderProps> = ({
                   <Download className="h-3.5 w-3.5 text-[#006242]" />
                   <span>تصدير القائمة الحالية (CSV)</span>
                 </button>
+                <Link
+                  to="/settings/webforms"
+                  onClick={() => setSplitMenuOpen(false)}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-right text-[12px] text-[#131b2e] hover:bg-[#f2f3ff]"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#4F46E5]" />
+                  <span>نماذج الويب (Web-to-Lead)</span>
+                </Link>
                 <button
                   type="button"
                   onClick={() => {

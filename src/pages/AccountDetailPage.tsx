@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Globe,
+  LifeBuoy,
   Mail,
   MapPin,
   Pencil,
@@ -18,10 +19,12 @@ import {
   X,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
+import { ClickToCallButton } from '../components/telephony/ClickToCallButton';
 import type { Account, DealStage } from '../types/crm';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { formatCurrencySAR } from '../utils/formatters';
 import { getAccountCode } from './AccountsPage';
+import { QuickCreateCaseModal } from '../components/cases/QuickCreateCaseModal';
 
 export const AccountDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -83,6 +86,7 @@ export const AccountDetailPage: React.FC = () => {
   const [dealCloseDate, setDealCloseDate] = useState('2026-12-15');
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [createCaseOpen, setCreateCaseOpen] = useState(false);
 
   useEffect(() => {
     if (!account) return;
@@ -309,6 +313,15 @@ export const AccountDetailPage: React.FC = () => {
             >
               <Plus className="h-3.5 w-3.5" />
               <span>+ إضافة جهة اتصال</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCreateCaseOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-[#FFFFFF] hover:bg-[#F8FAFC] px-3.5 text-xs font-bold text-[#0F172A] cursor-pointer"
+            >
+              <LifeBuoy className="h-3.5 w-3.5 text-[#2563EB]" />
+              <span>تذكرة دعم</span>
             </button>
 
             <button
@@ -683,10 +696,14 @@ export const AccountDetailPage: React.FC = () => {
                           className="px-3 py-2.5 font-mono text-[#334155] tabular-nums whitespace-nowrap"
                           dir="ltr"
                         >
-                          <span className="inline-flex items-center gap-1">
-                            <Phone className="h-3 w-3 text-[#64748B]" />
-                            {contact.phone || '—'}
-                          </span>
+                          <ClickToCallButton
+                            phone={contact.phone}
+                            recordId={contact.id}
+                            recordType="contact"
+                            recordName={contact.fullName}
+                            leadUniqueId={contact.leadUniqueId}
+                            companyName={account.name}
+                          />
                         </td>
                         <td
                           className="px-3 py-2.5 font-mono text-[#64748B] tabular-nums"
@@ -1039,6 +1056,24 @@ export const AccountDetailPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <QuickCreateCaseModal
+        open={createCaseOpen}
+        onClose={() => setCreateCaseOpen(false)}
+        onCreated={(created) =>
+          setToastMessage(`تم فتح تذكرة الدعم (${created.case_number}) وربطها بمنشأة "${account.name}".`)
+        }
+        prefill={{
+          origin: 'manual',
+          account_id: account.id,
+          account_name: account.name,
+          contact_id: linkedContacts[0]?.id,
+          contact_name: linkedContacts[0]?.fullName || account.name,
+          contact_email: linkedContacts[0]?.email,
+          contact_phone: linkedContacts[0]?.phone,
+          lead_unique_id: account.leadUniqueId || linkedContacts[0]?.leadUniqueId,
+        }}
+      />
     </div>
   );
 };

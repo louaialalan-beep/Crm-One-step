@@ -15,6 +15,7 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  LifeBuoy,
   Lock,
   Mail,
   MapPin,
@@ -31,6 +32,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
+import { InChatAiCopilot } from '../components/ai/InChatAiCopilot';
 import type {
   ContactStatus,
   CrmTask,
@@ -50,11 +52,15 @@ import { CHANNEL_LABELS } from '../utils/leadsLogic';
 import { CreateContactDealModal } from '../components/contacts/CreateContactDealModal';
 import { getArabicInitials } from '../components/leads/LeadChannelIcon';
 import EntityEmailTimelineTab from '../components/email/EntityEmailTimelineTab';
+import { ClickToCallButton } from '../components/telephony/ClickToCallButton';
+import { RecordCallLogsPanel } from '../components/telephony/RecordCallLogsPanel';
 import {
   getEntityEmailMessages,
   sendEntityEmailReply,
   type EmailMessageItem,
 } from '../services/emailService';
+import { RecordCadenceBadge } from '../components/cadences/RecordCadenceBadge';
+import { QuickCreateCaseModal } from '../components/cases/QuickCreateCaseModal';
 
 const TOUCHPOINT_CHANNELS: TouchpointChannel[] = [
   'واتساب',
@@ -153,9 +159,10 @@ export const ContactDetailPage: React.FC = () => {
     blueprints,
     quickReplies,
     currentOrgId,
+    getCallLogsForRecord,
   } = useCrm();
 
-  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email'>('touchpoints');
+  const [activeTimelineTab, setActiveTimelineTab] = useState<'touchpoints' | 'email' | 'calls'>('touchpoints');
 
   const activeContactOwners = useMemo(() => {
     const fromUsers = users
@@ -235,6 +242,7 @@ export const ContactDetailPage: React.FC = () => {
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [editModeHint, setEditModeHint] = useState(false);
   const [dealModalOpen, setDealModalOpen] = useState(false);
+  const [caseModalOpen, setCaseModalOpen] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
   const [addingTag, setAddingTag] = useState(false);
@@ -666,6 +674,17 @@ export const ContactDetailPage: React.FC = () => {
                     )}
                   </div>
                 )}
+
+                <RecordCadenceBadge
+                  entityType="contacts"
+                  entityId={contact.id}
+                  entityName={contact.fullName}
+                  entityUniqueId={contact.leadUniqueId}
+                  entityPhone={contact.phone}
+                  entityEmail={contact.email}
+                  optOut={contact.opt_out}
+                  onNotify={() => showSaved()}
+                />
               </div>
 
               {/* Tags Row directly below name */}
@@ -758,6 +777,15 @@ export const ContactDetailPage: React.FC = () => {
               >
                 <CalendarPlus className="h-3.5 w-3.5 text-[#64748B]" />
                 <span>مهمة / اتصال</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCaseModalOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 text-[12px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap shrink-0"
+              >
+                <LifeBuoy className="h-3.5 w-3.5" />
+                <span>تذكرة دعم</span>
               </button>
 
               <div className="relative" ref={menuRef}>
@@ -907,13 +935,16 @@ export const ContactDetailPage: React.FC = () => {
                       <MessageCircle className="h-3.5 w-3.5" />
                     </button>
                     {contact.phone && (
-                      <a
-                        href={`tel:${contact.phone.replace(/\s+/g, '')}`}
-                        title="اتصال هاتفي"
-                        className="flex h-7 w-7 items-center justify-center rounded-md bg-[#F8FAFC] text-[#64748B] hover:bg-[#EFF6FF] hover:text-[#2563EB]"
-                      >
-                        <Phone className="h-3.5 w-3.5" />
-                      </a>
+                      <ClickToCallButton
+                        phone={contact.phone}
+                        recordId={contact.id}
+                        recordType="contact"
+                        recordName={contact.fullName}
+                        leadUniqueId={contact.leadUniqueId}
+                        companyName={contact.accountName}
+                        variant="icon"
+                        className="h-7 w-7"
+                      />
                     )}
                   </div>
                 </div>
@@ -1393,6 +1424,28 @@ export const ContactDetailPage: React.FC = () => {
                   <Mail className="h-4 w-4" />
                   <span>البريد الإلكتروني ({emailMessages.length})</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTimelineTab('calls')}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${
+                    activeTimelineTab === 'calls'
+                      ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                      : 'text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Phone className="h-4 w-4" />
+                  <span>
+                    المكالمات (
+                    {
+                      getCallLogsForRecord({
+                        recordId: contact.id,
+                        leadUniqueId: permanentUuid,
+                        phone: contact.phone,
+                      }).length
+                    }
+                    )
+                  </span>
+                </button>
               </div>
 
               {activeTimelineTab === 'touchpoints' && (
@@ -1412,9 +1465,21 @@ export const ContactDetailPage: React.FC = () => {
                 <EntityEmailTimelineTab
                   orgId={currentOrgId}
                   leadUid={permanentUuid}
-                  leadId={contact.id}
+                  contactId={contact.id}
                   customerName={contact.fullName}
                   customerEmail={contact.email}
+                  companyName={contact.accountName}
+                />
+              </div>
+            ) : activeTimelineTab === 'calls' ? (
+              <div className="p-4">
+                <RecordCallLogsPanel
+                  recordId={contact.id}
+                  recordType="contact"
+                  recordName={contact.fullName}
+                  leadUniqueId={permanentUuid}
+                  phone={contact.phone}
+                  companyName={contact.accountName}
                 />
               </div>
             ) : (
@@ -1997,6 +2062,23 @@ export const ContactDetailPage: React.FC = () => {
                     ))}
                   </div>
 
+                  <InChatAiCopilot
+                    conversationKey={contact.leadUniqueId || contact.id}
+                    entityType="contacts"
+                    entityId={contact.id}
+                    entityName={contact.fullName}
+                    channel="whatsapp"
+                    messages={[...contactMessages].reverse().map((m) => ({
+                      direction: m.direction,
+                      body: m.body,
+                      senderName: m.senderName,
+                      timestampLabel: m.timestampLabel,
+                    }))}
+                    fallbackSnippet={contact.lastMessageSnippet}
+                    onInsertDraft={(draft) => setChatText(draft)}
+                    compact
+                  />
+
                   <form onSubmit={handleSendChat} className="flex items-center gap-1.5 w-full">
                     <button
                       type="button"
@@ -2047,6 +2129,23 @@ export const ContactDetailPage: React.FC = () => {
         contact={contact}
         onClose={() => setDealModalOpen(false)}
         onCreated={() => showSaved()}
+      />
+
+      {/* Quick Create Support Case Modal */}
+      <QuickCreateCaseModal
+        open={caseModalOpen}
+        onClose={() => setCaseModalOpen(false)}
+        onCreated={() => showSaved()}
+        prefill={{
+          origin: 'manual',
+          contact_id: contact.id,
+          contact_name: contact.fullName,
+          contact_email: contact.email,
+          contact_phone: contact.phone,
+          account_id: contact.accountId !== 'unassigned' ? contact.accountId : undefined,
+          account_name: contact.accountName !== 'عميل فردي B2C' ? contact.accountName : undefined,
+          lead_unique_id: contact.leadUniqueId,
+        }}
       />
     </div>
   );

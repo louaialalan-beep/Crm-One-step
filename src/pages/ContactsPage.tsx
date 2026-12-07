@@ -35,6 +35,7 @@ export const ContactsPage: React.FC = () => {
     contacts,
     deals,
     touchpoints,
+    cadences,
     currentUser,
     activeProfile,
     openInboxForContact,
@@ -44,6 +45,8 @@ export const ContactsPage: React.FC = () => {
     bulkCreateTasksForContacts,
     softDeleteContacts,
     addContactTouchpoint,
+    enrollEntitiesInCadence,
+    startOutboundCall,
   } = useCrm();
 
   const [viewMode, setViewMode] = useState<ContactsViewMode>('table');
@@ -249,12 +252,14 @@ export const ContactsPage: React.FC = () => {
   };
 
   const handleQuickCall = async (contact: Contact) => {
-    await addContactTouchpoint(contact.id, {
-      channel: 'مكالمة',
-      summary: `اتصال هاتفي سريع بالرقم ${contact.phone ?? ''}`.trim(),
-      eventType: 'مكالمة صادرة',
+    startOutboundCall({
+      phone: contact.phone || '+966 50 000 0000',
+      recordId: contact.id,
+      recordType: 'contact',
+      recordName: contact.fullName,
+      leadUniqueId: contact.leadUniqueId,
+      companyName: contact.accountName,
     });
-    showToast(`تم تسجيل مكالمة مع ${contact.fullName} في سجل التفاعلات.`);
   };
 
   const handleOpenInTableViewFromChart = (params: {
@@ -461,6 +466,7 @@ export const ContactsPage: React.FC = () => {
         selectedCount={selectedIds.length}
         canUpdateContact={canUpdateContact}
         canDeleteContact={canDeleteContact}
+        cadences={cadences}
         onClearSelection={() => setSelectedIds([])}
         onMassUpdate={async (patch) => {
           await bulkUpdateContacts(selectedIds, patch);
@@ -473,6 +479,27 @@ export const ContactsPage: React.FC = () => {
         onBulkCreateTask={async (input) => {
           await bulkCreateTasksForContacts(selectedIds, input);
           showToast(`تم إنشاء ${selectedIds.length} مهمة متابعة مرتبطة.`, '/tasks', 'عرض المهام');
+        }}
+        onBulkEnrollCadence={async (cadenceId) => {
+          const selectedContacts = contacts.filter((c) => selectedIds.includes(c.id));
+          const res = await enrollEntitiesInCadence(
+            cadenceId,
+            selectedContacts.map((c) => ({
+              entity_type: 'contacts',
+              entity_id: c.id,
+              entity_name: c.fullName,
+              entity_unique_id: c.leadUniqueId,
+              entity_phone: c.phone,
+              entity_email: c.email,
+              opt_out: c.opt_out,
+            }))
+          );
+          setSelectedIds([]);
+          showToast(
+            `تم إدراج ${res.enrolledCount} جهة اتصال في تسلسل «${res.cadenceName}».`,
+            '/cadences',
+            'عرض تسلسلات المتابعة'
+          );
         }}
         onOpenMergeDuplicates={() => {
           setMergeCandidateIds(selectedIds);

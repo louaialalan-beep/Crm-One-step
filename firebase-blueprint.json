@@ -367,6 +367,350 @@
         "created_at": { "type": "string", "maxLength": 60 }
       },
       "required": ["org_id", "name", "plan", "seats_limit", "active_users_count", "addons", "created_by", "created_at"]
+    },
+    "Cadence": {
+      "title": "Cadence",
+      "description": "Multi-step automated sales follow-up cadence scoped per organization",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "targetModule": { "type": "string", "enum": ["leads", "contacts", "deals"] },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "triggerRule": { "type": "object" },
+        "steps": { "type": "array", "maxItems": 30 },
+        "exitRules": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "name", "targetModule", "status", "triggerRule", "steps", "exitRules", "createdAt", "updatedAt"]
+    },
+    "CadenceEnrollment": {
+      "title": "CadenceEnrollment",
+      "description": "Enrollment record tracking a Lead, Contact, or Deal inside a Sales Cadence",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cadence_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_type": { "type": "string", "enum": ["leads", "contacts", "deals"] },
+        "entity_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "entity_unique_id": { "type": "string", "maxLength": 40 },
+        "entity_phone": { "type": "string", "maxLength": 40 },
+        "entity_email": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "replied", "completed", "exited", "paused"] },
+        "current_step_order": { "type": "number" },
+        "enrolled_at": { "type": "string", "maxLength": 60 },
+        "last_step_at": { "type": "string", "maxLength": 60 },
+        "next_step_due_at": { "type": "string", "maxLength": 60 },
+        "replied": { "type": "boolean" },
+        "replied_channel": { "type": "string", "enum": ["whatsapp", "instagram", "email", "phone"] },
+        "exit_reason": { "type": "string", "maxLength": 200 },
+        "exited_at": { "type": "string", "maxLength": 60 },
+        "enrolled_by": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "cadence_id", "entity_type", "entity_id", "entity_name", "status", "current_step_order", "enrolled_at", "replied", "createdAt", "updatedAt"]
+    },
+    "AiAgentConfig": {
+      "title": "AiAgentConfig",
+      "description": "Organization-scoped AI Sales Agent auto-responder settings, knowledge base, tone, and smart handover rules",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "autoResponderEnabled": { "type": "boolean" },
+        "autoResponderScope": { "type": "string", "enum": ["after_hours", "initial_reply", "always"] },
+        "enabledChannels": { "type": "object" },
+        "tone": { "type": "string", "enum": ["gulf_professional", "formal_arabic", "friendly_concise"] },
+        "companyDescription": { "type": "string", "maxLength": 2000 },
+        "products": { "type": "array" },
+        "pricingFaq": { "type": "array" },
+        "handoverRules": { "type": "object" },
+        "conversationModes": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "autoResponderEnabled", "autoResponderScope", "enabledChannels", "tone", "companyDescription", "products", "pricingFaq", "handoverRules", "createdAt", "updatedAt"]
+    },
+    "AiConversationSummary": {
+      "title": "AiConversationSummary",
+      "description": "Persisted AI 3-bullet summary and sentiment analysis for a CRM conversation scoped by org_id",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversation_key": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_type": { "type": "string", "enum": ["leads", "contacts", "deals", "inbox"] },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "entity_name": { "type": "string", "maxLength": 160 },
+        "channel": { "type": "string", "maxLength": 40 },
+        "requirements": { "type": "string", "maxLength": 500 },
+        "budget_or_size": { "type": "string", "maxLength": 400 },
+        "next_step": { "type": "string", "maxLength": 500 },
+        "sentiment": { "type": "string", "enum": ["hot", "interested", "hesitant"] },
+        "source_engine": { "type": "string", "enum": ["gemini", "local_kb_fallback"] },
+        "message_count": { "type": "number" },
+        "generated_at": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "conversation_key", "channel", "requirements", "budget_or_size", "next_step", "sentiment", "source_engine", "message_count", "generated_at", "createdAt", "updatedAt"]
+    },
+    "EmailConnection": {
+      "title": "EmailConnection",
+      "description": "Organization and user scoped email channel connection (Gmail / Microsoft 365 / custom IMAP & SMTP) with server-encrypted credentials, signature, and sharing mode",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "user_name": { "type": "string", "maxLength": 160 },
+        "provider": { "type": "string", "enum": ["gmail", "microsoft365", "custom_imap_smtp"] },
+        "account_email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "from_name": { "type": "string", "maxLength": 160 },
+        "imap_host": { "type": "string", "maxLength": 255 },
+        "imap_port": { "type": "number" },
+        "imap_username": { "type": "string", "maxLength": 254 },
+        "imap_use_ssl": { "type": "boolean" },
+        "imap_folder": { "type": "string", "maxLength": 80 },
+        "smtp_host": { "type": "string", "maxLength": 255 },
+        "smtp_port": { "type": "number" },
+        "smtp_username": { "type": "string", "maxLength": 254 },
+        "smtp_use_tls": { "type": "boolean" },
+        "encrypted_imap_secret": { "type": "string", "maxLength": 4096 },
+        "encrypted_smtp_secret": { "type": "string", "maxLength": 4096 },
+        "encrypted_oauth_token": { "type": "string", "maxLength": 8192 },
+        "has_credentials": { "type": "boolean" },
+        "email_signature": { "type": "string", "maxLength": 1500 },
+        "sharing_mode": { "type": "string", "enum": ["team_shared", "private_only"] },
+        "sync_enabled": { "type": "boolean" },
+        "sync_interval_minutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["connected", "disconnected", "error"] },
+        "last_synced_at": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "user_id", "provider", "account_email", "imap_host", "imap_port", "smtp_host", "smtp_port", "has_credentials", "sharing_mode", "sync_enabled", "status", "createdAt", "updatedAt"]
+    },
+    "EmailMessage": {
+      "title": "EmailMessage",
+      "description": "Two-way synced email message linked to CRM record (RWQ-xxxxx) with open/click tracking counts and quote attachment metadata",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lead_uid": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "lead_id": { "type": "string", "maxLength": 128 },
+        "contact_id": { "type": "string", "maxLength": 128 },
+        "deal_id": { "type": "string", "maxLength": 128 },
+        "customer_name": { "type": "string", "maxLength": 160 },
+        "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+        "from_email": { "type": "string", "maxLength": 254 },
+        "to_email": { "type": "string", "maxLength": 254 },
+        "cc_email": { "type": "string", "maxLength": 500 },
+        "bcc_email": { "type": "string", "maxLength": 500 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "body_text": { "type": "string", "maxLength": 20000 },
+        "body_html": { "type": "string", "maxLength": 25000 },
+        "attached_quote_id": { "type": "string", "maxLength": 128 },
+        "attached_quote_number": { "type": "string", "maxLength": 64 },
+        "attached_quote_amount": { "type": "number" },
+        "tracking_enabled": { "type": "boolean" },
+        "tracking_pixel_url": { "type": "string", "maxLength": 512 },
+        "tracked_link_url": { "type": "string", "maxLength": 512 },
+        "open_count": { "type": "number" },
+        "click_count": { "type": "number" },
+        "last_opened_at": { "type": "string", "maxLength": 64 },
+        "last_clicked_at": { "type": "string", "maxLength": 64 },
+        "sharing_mode": { "type": "string", "enum": ["team_shared", "private_only"] },
+        "sender_user_id": { "type": "string", "maxLength": 128 },
+        "folder": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["received", "sent", "queued", "failed"] },
+        "message_id_header": { "type": "string", "maxLength": 256 },
+        "in_reply_to": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "lead_uid", "direction", "from_email", "to_email", "subject", "body_text", "tracking_enabled", "open_count", "click_count", "sharing_mode", "sender_user_id", "folder", "status", "createdAt", "updatedAt"]
+    },
+    "EmailTemplate": {
+      "title": "EmailTemplate",
+      "description": "Reusable organization-scoped email template with dynamic merge variables",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["quotes", "follow_up", "onboarding", "general"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "body_text": { "type": "string", "minLength": 1, "maxLength": 10000 },
+        "variables": { "type": "array" },
+        "created_by_name": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "name", "category", "subject", "body_text", "variables", "createdAt", "updatedAt"]
+    },
+    "Webform": {
+      "title": "Webform",
+      "description": "Organization-scoped Web-to-Lead and Web-to-Case form configuration with field mappings, auto-assignment, auto-response, and honeypot spam protection",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "form_type": { "type": "string", "enum": ["web_to_lead", "web_to_case"] },
+        "active": { "type": "boolean" },
+        "fields": { "type": "array" },
+        "assignment_mode": { "type": "string", "enum": ["round_robin", "specific_owner"] },
+        "assigned_owner_name": { "type": "string", "maxLength": 160 },
+        "auto_response_email": { "type": "boolean" },
+        "auto_response_whatsapp": { "type": "boolean" },
+        "auto_response_message": { "type": "string", "maxLength": 2000 },
+        "thank_you_message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "redirect_url": { "type": "string", "maxLength": 512 },
+        "honeypot_enabled": { "type": "boolean" },
+        "submit_button_label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "primary_color": { "type": "string", "maxLength": 32 },
+        "submissions_count": { "type": "number" },
+        "last_submitted_at": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "name", "form_type", "active", "fields", "assignment_mode", "auto_response_email", "auto_response_whatsapp", "thank_you_message", "honeypot_enabled", "submit_button_label", "submissions_count", "createdAt", "updatedAt"]
+    },
+    "SupportCase": {
+      "title": "SupportCase",
+      "description": "Organization-scoped customer support ticket with SLA tracking, priority, escalation, and Contact/Account/Deal links",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "case_number": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 8000 },
+        "status": { "type": "string", "enum": ["جديدة", "قيد المعالجة", "بانتظار العميل", "تم الحل", "مغلقة"] },
+        "priority": { "type": "string", "enum": ["عاجلة", "عالية", "متوسطة", "منخفضة"] },
+        "origin": { "type": "string", "enum": ["webform", "portal", "whatsapp", "meta_chat", "email", "phone", "manual"] },
+        "category": { "type": "string", "maxLength": 120 },
+        "owner_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contact_id": { "type": "string", "maxLength": 128 },
+        "contact_name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "contact_email": { "type": "string", "maxLength": 254 },
+        "contact_phone": { "type": "string", "maxLength": 40 },
+        "account_id": { "type": "string", "maxLength": 128 },
+        "account_name": { "type": "string", "maxLength": 180 },
+        "deal_id": { "type": "string", "maxLength": 128 },
+        "deal_title": { "type": "string", "maxLength": 200 },
+        "lead_unique_id": { "type": "string", "maxLength": 64 },
+        "webform_id": { "type": "string", "maxLength": 128 },
+        "sla_target_hours": { "type": "number" },
+        "sla_due_at": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sla_breached": { "type": "boolean" },
+        "sla_escalated_at": { "type": "string", "maxLength": 64 },
+        "resolved_at": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "case_number", "subject", "status", "priority", "origin", "owner_name", "contact_name", "sla_target_hours", "sla_due_at", "sla_breached", "createdAt", "updatedAt"]
+    },
+    "CaseComment": {
+      "title": "CaseComment",
+      "description": "Support case thread entry strictly distinguishing agent internal_note from customer-visible public_reply",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "case_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "visibility": { "type": "string", "enum": ["public_reply", "internal_note"] },
+        "author_role": { "type": "string", "enum": ["agent", "customer", "system"] },
+        "author_name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "author_email": { "type": "string", "maxLength": 254 },
+        "customer_email": { "type": "string", "maxLength": 254 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "case_id", "visibility", "author_role", "author_name", "body", "createdAt"]
+    },
+    "SlaPolicy": {
+      "title": "SlaPolicy",
+      "description": "Organization-scoped SLA response/resolution targets by priority with escalation rules",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "targets_hours": { "type": "object" },
+        "auto_escalate_on_breach": { "type": "boolean" },
+        "escalation_owner_name": { "type": "string", "maxLength": 160 },
+        "warning_threshold_percent": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "name", "active", "targets_hours", "auto_escalate_on_breach", "warning_threshold_percent", "createdAt", "updatedAt"]
+    },
+    "TelephonyConfig": {
+      "title": "TelephonyConfig",
+      "description": "Organization-scoped Cloud Telephony / SIP / VoIP configuration with server-encrypted credentials and call recording/logging toggles",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["simulated_softphone", "twilio", "unifonic_voice", "generic_sip_webrtc"] },
+        "enabled": { "type": "boolean" },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "caller_id_number": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "sip_domain": { "type": "string", "maxLength": 200 },
+        "sip_username": { "type": "string", "maxLength": 160 },
+        "account_sid": { "type": "string", "maxLength": 160 },
+        "unifonic_app_sid": { "type": "string", "maxLength": 160 },
+        "webhook_url": { "type": "string", "maxLength": 512 },
+        "has_credentials": { "type": "boolean" },
+        "credential_hint": { "type": "string", "maxLength": 64 },
+        "encrypted_secret_blob": { "type": "string", "maxLength": 4000 },
+        "record_calls": { "type": "boolean" },
+        "auto_log_calls": { "type": "boolean" },
+        "screen_pop_enabled": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["connected", "disconnected", "error"] },
+        "last_tested_at": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "provider", "enabled", "display_name", "caller_id_number", "has_credentials", "record_calls", "auto_log_calls", "screen_pop_enabled", "status", "createdAt", "updatedAt"]
+    },
+    "CallLog": {
+      "title": "CallLog",
+      "description": "Organization-scoped inbound and outbound telephony call log linked to Leads, Contacts, Accounts, Deals, or Support Cases",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "org_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "record_id": { "type": "string", "maxLength": 128 },
+        "record_type": { "type": "string", "enum": ["lead", "contact", "account", "deal", "case", "unknown"] },
+        "record_name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "lead_unique_id": { "type": "string", "maxLength": 64 },
+        "phone_number": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "direction": { "type": "string", "enum": ["outbound", "inbound"] },
+        "duration_sec": { "type": "number" },
+        "disposition": { "type": "string", "enum": ["تم الرد - مهتم", "لا يوجد رد", "مشغول", "طلب معاودة الاتصال", "رقم خاطئ"] },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "recording_url": { "type": "string", "maxLength": 600 },
+        "provider": { "type": "string", "enum": ["simulated_softphone", "twilio", "unifonic_voice", "generic_sip_webrtc"] },
+        "owner_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "owner_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "follow_up_task_id": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "org_id", "record_type", "record_name", "phone_number", "direction", "duration_sec", "disposition", "provider", "owner_id", "owner_name", "created_at", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -457,6 +801,58 @@
     "/meta_webhook_logs/{logId}": {
       "schema": { "type": "object" },
       "description": "Idempotent Meta webhook execution logs with retry_count and Error 190 tracking"
+    },
+    "/cadences/{cadenceId}": {
+      "schema": { "$ref": "#/entities/Cadence" },
+      "description": "Organization-scoped Sales Cadences with trigger rules, ordered steps, and smart exit rules"
+    },
+    "/cadence_enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/CadenceEnrollment" },
+      "description": "Per-record Sales Cadence enrollment state, step progression, reply tracking, and smart exit history"
+    },
+    "/ai_agent_configs/{configId}": {
+      "schema": { "$ref": "#/entities/AiAgentConfig" },
+      "description": "Organization-scoped AI Sales Agent configuration, knowledge base catalog, FAQ, tone, and smart handover rules"
+    },
+    "/ai_conversation_summaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/AiConversationSummary" },
+      "description": "Persisted 3-bullet AI conversation summaries and sentiment classifications scoped by org_id"
+    },
+    "/email_connections/{connectionId}": {
+      "schema": { "$ref": "#/entities/EmailConnection" },
+      "description": "Server-encrypted Gmail, Microsoft 365, and custom IMAP/SMTP email connections with signature and sharing mode scoped by org_id"
+    },
+    "/email_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EmailMessage" },
+      "description": "Two-way synced email messages linked to RWQ-xxxxx records with open_count and click_count tracking scoped by org_id"
+    },
+    "/email_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/EmailTemplate" },
+      "description": "Reusable email templates with dynamic merge variables scoped by org_id"
+    },
+    "/webforms/{formId}": {
+      "schema": { "$ref": "#/entities/Webform" },
+      "description": "Organization-scoped Web-to-Lead and Web-to-Case forms with custom field mappings and embed configuration"
+    },
+    "/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/SupportCase" },
+      "description": "Customer support cases/tickets with SLA timers, escalation flags, and Contact/Account/Deal references scoped by org_id"
+    },
+    "/case_comments/{commentId}": {
+      "schema": { "$ref": "#/entities/CaseComment" },
+      "description": "Case discussion entries strictly separating public_reply from internal_note scoped by org_id"
+    },
+    "/sla_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/SlaPolicy" },
+      "description": "Configurable SLA hours per priority and breach escalation settings scoped by org_id"
+    },
+    "/telephony_configs/{configId}": {
+      "schema": { "$ref": "#/entities/TelephonyConfig" },
+      "description": "Organization-scoped Cloud Telephony provider configuration with AES-256-GCM encrypted credentials"
+    },
+    "/call_logs/{logId}": {
+      "schema": { "$ref": "#/entities/CallLog" },
+      "description": "Organization-scoped Cloud Telephony inbound and outbound call logs linked to CRM records"
     }
   }
 }

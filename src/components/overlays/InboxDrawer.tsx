@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useCrm } from '../../context/CrmContext';
 import type { InboxMessage } from '../../types/crm';
+import { InChatAiCopilot } from '../ai/InChatAiCopilot';
 
 interface InboxDrawerProps {
   open: boolean;
@@ -291,6 +292,35 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = ({ open, onClose }) => {
                 <strong className="text-[#0F172A]">{replyTargetName}</strong>
               </span>
             </div>
+            <InChatAiCopilot
+              conversationKey={
+                activeMessage?.leadUniqueId ||
+                activeMessage?.leadId ||
+                focusedLead?.unique_id ||
+                focusedLead?.id ||
+                focusedContact?.leadUniqueId ||
+                focusedContact?.id ||
+                activeMessage?.id ||
+                'inbox_general'
+              }
+              entityType={focusedLead ? 'leads' : focusedContact ? 'contacts' : 'inbox'}
+              entityId={focusedLead?.id ?? focusedContact?.id ?? activeMessage?.leadId ?? activeMessage?.id}
+              entityName={replyTargetName}
+              channel={replyTargetChannel}
+              messages={filteredMessages.map((m) => ({
+                direction: m.direction,
+                body: m.body,
+                senderName: m.senderName,
+                timestampLabel: m.timestampLabel,
+              }))}
+              fallbackSnippet={
+                focusedLead?.lastMessageSnippet ||
+                focusedContact?.lastMessageSnippet ||
+                activeMessage?.body
+              }
+              onInsertDraft={(draft) => setReplyText(draft)}
+              compact
+            />
             <div className="flex items-center gap-2">
               <input
                 type="text"

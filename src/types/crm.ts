@@ -563,7 +563,7 @@ export interface SignalNotification {
   org_id?: string;
   title: string;
   description: string;
-  category: 'deal' | 'lead' | 'task' | 'system';
+  category: 'deal' | 'lead' | 'task' | 'system' | 'email' | 'case' | 'webform';
   timeLabel: string;
   unread: boolean;
   route: string;
@@ -739,4 +739,514 @@ export type CustomFieldDefinition = CustomField;
 export type PermissionProfile = CrmProfile;
 export type RoleHierarchyNode = CrmRole;
 
+// ============================================================================
+// Sales Cadences (تسلسلات المتابعة الآلية)
+// ============================================================================
 
+export type CadenceTargetModule = 'leads' | 'contacts' | 'deals';
+export type CadenceStatus = 'active' | 'paused';
+export type CadenceStepChannel = 'whatsapp' | 'call_task' | 'email' | 'status_alert';
+export type CadenceStepCondition = 'immediate' | 'if_no_reply' | 'always';
+export type CadenceEnrollmentStatus = 'active' | 'replied' | 'completed' | 'exited' | 'paused';
+
+export interface CadenceStep {
+  id: string;
+  order: number;
+  dayOffset: number;
+  delayHours: number;
+  timingLabel: string;
+  condition: CadenceStepCondition;
+  channel: CadenceStepChannel;
+  title: string;
+  description?: string;
+  templateId?: string;
+  templateName?: string;
+  messagePreview?: string;
+  taskTitle?: string;
+  targetStatusOnTrigger?: string;
+}
+
+export interface CadenceTriggerRule {
+  mode: 'auto_and_manual' | 'manual_only';
+  targetModule: CadenceTargetModule;
+  field: string;
+  operator: 'equals' | 'contains';
+  value: string;
+  label: string;
+}
+
+export interface CadenceExitRules {
+  exitOnWhatsappOrInstagramReply: boolean;
+  exitOnStageQualifiedOrClosed: boolean;
+  exitOnOptOut: boolean;
+}
+
+export interface Cadence {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  name: string;
+  description?: string;
+  targetModule: CadenceTargetModule;
+  status: CadenceStatus;
+  triggerRule: CadenceTriggerRule;
+  steps: CadenceStep[];
+  exitRules: CadenceExitRules;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CadenceEnrollment {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  cadence_id: string;
+  entity_type: CadenceTargetModule;
+  entity_id: string;
+  entity_name: string;
+  entity_unique_id?: string;
+  entity_phone?: string;
+  entity_email?: string;
+  status: CadenceEnrollmentStatus;
+  current_step_order: number;
+  enrolled_at: string;
+  last_step_at?: string;
+  next_step_due_at?: string;
+  replied: boolean;
+  replied_channel?: 'whatsapp' | 'instagram' | 'email' | 'phone';
+  exit_reason?: string;
+  exited_at?: string;
+  enrolled_by?: string;
+}
+
+// ============================================================================
+// AI Sales Agent & Chat Copilot (وكيل المبيعات الذكي ومساعد المحادثات)
+// ============================================================================
+
+export type AiAgentTone = 'gulf_professional' | 'formal_arabic' | 'friendly_concise';
+export type AiAgentChannel = 'whatsapp' | 'instagram' | 'messenger';
+export type AiConversationMode = 'manual' | 'ai_agent';
+export type AiSentiment = 'hot' | 'interested' | 'hesitant';
+export type AiAutoResponderScope = 'after_hours' | 'initial_reply' | 'always';
+
+export interface AiKnowledgeProduct {
+  id: string;
+  name: string;
+  priceLabel: string;
+  summary: string;
+}
+
+export interface AiPricingFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+export interface AiHandoverRules {
+  onHighBuyingIntent: boolean;
+  onDiscountRequest: boolean;
+  onExplicitHumanRequest: boolean;
+  assignViaRoundRobin: boolean;
+}
+
+export interface AiAgentConfig {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  autoResponderEnabled: boolean;
+  autoResponderScope: AiAutoResponderScope;
+  enabledChannels: {
+    whatsapp: boolean;
+    instagram: boolean;
+    messenger: boolean;
+  };
+  tone: AiAgentTone;
+  companyDescription: string;
+  products: AiKnowledgeProduct[];
+  pricingFaq: AiPricingFaqItem[];
+  handoverRules: AiHandoverRules;
+  conversationModes: Record<string, AiConversationMode>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AiConversationSummary {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  conversation_key: string;
+  entity_type?: 'leads' | 'contacts' | 'deals' | 'inbox';
+  entity_id?: string;
+  entity_name?: string;
+  channel: string;
+  requirements: string;
+  budget_or_size: string;
+  next_step: string;
+  sentiment: AiSentiment;
+  source_engine: 'gemini' | 'local_kb_fallback';
+  message_count: number;
+  generated_at: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Two-Way Email Sync & Email Signals (email_connections, email_messages, email_templates)
+// ---------------------------------------------------------------------------
+export type EmailProviderType = 'gmail' | 'microsoft365' | 'custom_imap_smtp';
+export type EmailSharingMode = 'team_shared' | 'private_only';
+export type EmailTemplateCategory = 'quotes' | 'follow_up' | 'onboarding' | 'general';
+
+export interface EmailConnection {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  user_id: string;
+  user_name: string;
+  provider: EmailProviderType;
+  account_email: string;
+  from_name: string;
+  imap_host: string;
+  imap_port: number;
+  imap_username: string;
+  imap_use_ssl: boolean;
+  imap_folder: string;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_use_tls: boolean;
+  encrypted_imap_secret?: string;
+  encrypted_smtp_secret?: string;
+  encrypted_oauth_token?: string;
+  has_credentials: boolean;
+  email_signature: string;
+  sharing_mode: EmailSharingMode;
+  sync_enabled: boolean;
+  sync_interval_minutes: number;
+  status: 'connected' | 'disconnected' | 'error';
+  last_synced_at?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EmailTemplate {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  name: string;
+  category: EmailTemplateCategory;
+  subject: string;
+  body_text: string;
+  variables: string[];
+  created_by_name?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TrackedEmailMessage {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  lead_uid: string;
+  lead_id?: string;
+  contact_id?: string;
+  deal_id?: string;
+  customer_name?: string;
+  direction: 'inbound' | 'outbound';
+  from_email: string;
+  to_email: string;
+  cc_email?: string;
+  bcc_email?: string;
+  subject: string;
+  body_text: string;
+  body_html?: string;
+  attached_quote_id?: string;
+  attached_quote_number?: string;
+  attached_quote_amount?: number;
+  tracking_enabled: boolean;
+  tracking_pixel_url?: string;
+  tracked_link_url?: string;
+  open_count: number;
+  click_count: number;
+  last_opened_at?: string;
+  last_clicked_at?: string;
+  sharing_mode: EmailSharingMode;
+  sender_user_id: string;
+  folder: string;
+  status: 'received' | 'sent' | 'queued' | 'failed';
+  message_id_header?: string;
+  in_reply_to?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface EmailTrackingEvent {
+  eventId: string;
+  emailId: string;
+  org_id: string;
+  eventType: 'open' | 'click';
+  lead_uid?: string;
+  lead_id?: string;
+  contact_id?: string;
+  deal_id?: string;
+  customer_name?: string;
+  subject?: string;
+  has_quote_attachment?: boolean;
+  quote_number?: string;
+  target_url?: string;
+  open_count: number;
+  click_count: number;
+  occurredAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Step 4: Webforms Builder, Support Cases & SLA Management, Public Customer Portal
+// ---------------------------------------------------------------------------
+export type WebformType = 'web_to_lead' | 'web_to_case';
+export type WebformFieldType = 'text' | 'email' | 'phone' | 'textarea' | 'select';
+export type WebformAssignmentMode = 'round_robin' | 'specific_owner';
+
+export interface WebformFieldConfig {
+  id: string;
+  label: string;
+  api_name: string;
+  field_type: WebformFieldType;
+  required: boolean;
+  placeholder?: string;
+  options?: string[];
+}
+
+export interface WebformDefinition {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  name: string;
+  form_type: WebformType;
+  description?: string;
+  active: boolean;
+  fields: WebformFieldConfig[];
+  assignment_mode: WebformAssignmentMode;
+  assigned_owner_name?: string;
+  auto_response_email: boolean;
+  auto_response_whatsapp: boolean;
+  auto_response_message?: string;
+  thank_you_message: string;
+  redirect_url?: string;
+  honeypot_enabled: boolean;
+  primary_color?: string;
+  submissions_count: number;
+  last_submitted_at?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CaseStatus = 'جديدة' | 'قيد المعالجة' | 'بانتظار العميل' | 'تم الحل' | 'مغلقة';
+export type CasePriority = 'عاجلة' | 'عالية' | 'متوسطة' | 'منخفضة';
+export type CaseOrigin = 'webform' | 'portal' | 'whatsapp' | 'meta_chat' | 'email' | 'phone' | 'manual';
+
+export interface SupportCase {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  case_number: string; // e.g. CS-10421
+  subject: string;
+  description: string;
+  status: CaseStatus;
+  priority: CasePriority;
+  origin: CaseOrigin;
+  category?: string;
+  contact_id?: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone?: string;
+  account_id?: string;
+  account_name?: string;
+  deal_id?: string;
+  deal_title?: string;
+  lead_unique_id?: string; // RWQ-xxxxx if linked
+  owner_name: string;
+  sla_due_at: string; // ISO timestamp
+  sla_breached: boolean;
+  sla_escalated_at?: string;
+  resolved_at?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CaseCommentVisibility = 'public_reply' | 'internal_note';
+export type CaseCommentAuthorRole = 'agent' | 'customer' | 'system';
+
+export interface CaseComment {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  case_id: string;
+  customer_email?: string;
+  author_name: string;
+  author_role: CaseCommentAuthorRole;
+  visibility: CaseCommentVisibility;
+  body: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SlaPolicyTargets {
+  عاجلة: number; // hours, default 2
+  عالية: number; // hours, default 4
+  متوسطة: number; // hours, default 24
+  منخفضة: number; // hours, default 48
+}
+
+export interface SlaPolicy {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  name: string;
+  active: boolean;
+  targets_hours: SlaPolicyTargets;
+  auto_escalate_on_breach: boolean;
+  escalation_owner_name: string;
+  warning_threshold_percent: number; // e.g. 75%
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PortalCustomerQuoteSummary {
+  id: string;
+  quoteNumber: string;
+  subject: string;
+  accountName: string;
+  validUntil: string;
+  totalAmount: number;
+  currency: string;
+  status: string;
+}
+
+export interface PortalCustomerInvoiceSummary {
+  id: string;
+  invoiceNumber: string;
+  accountName: string;
+  issueDate: string;
+  dueDate: string;
+  totalAmount: number;
+  paidAmount: number;
+  currency: string;
+  status: string;
+}
+
+export interface PortalCustomerBundle {
+  org_id: string;
+  org_name: string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone?: string;
+  contact_id?: string;
+  account_id?: string;
+  account_name?: string;
+  cases: SupportCase[];
+  commentsByCaseId: Record<string, CaseComment[]>;
+  quotes: PortalCustomerQuoteSummary[];
+  invoices: PortalCustomerInvoiceSummary[];
+}
+
+// ==========================================
+// Step 5: Cloud Telephony & AI Business Card OCR
+// ==========================================
+
+export type TelephonyProvider =
+  | 'simulated_softphone'
+  | 'twilio'
+  | 'unifonic_voice'
+  | 'generic_sip_webrtc';
+
+export type CallDirection = 'outbound' | 'inbound';
+
+export type CallDisposition =
+  | 'تم الرد - مهتم'
+  | 'لا يوجد رد'
+  | 'مشغول'
+  | 'طلب معاودة الاتصال'
+  | 'رقم خاطئ';
+
+export type CallRecordType = 'lead' | 'contact' | 'account' | 'deal' | 'case' | 'unknown';
+
+export interface TelephonyConfig {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  provider: TelephonyProvider;
+  enabled: boolean;
+  display_name: string;
+  caller_id_number: string;
+  sip_domain?: string;
+  sip_username?: string;
+  account_sid?: string;
+  unifonic_app_sid?: string;
+  webhook_url?: string;
+  has_credentials: boolean;
+  credential_hint?: string;
+  encrypted_secret_blob?: string;
+  record_calls: boolean;
+  auto_log_calls: boolean;
+  screen_pop_enabled: boolean;
+  status: 'connected' | 'disconnected' | 'error';
+  last_tested_at?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CallLog {
+  id: string;
+  ownerId: string;
+  org_id: string;
+  record_id?: string;
+  record_type: CallRecordType;
+  record_name: string;
+  lead_unique_id?: string;
+  phone_number: string;
+  direction: CallDirection;
+  duration_sec: number;
+  disposition: CallDisposition;
+  notes?: string;
+  recording_url?: string;
+  provider: TelephonyProvider;
+  owner_id: string;
+  owner_name: string;
+  follow_up_task_id?: string;
+  created_at: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ActiveCallSession {
+  callId: string;
+  direction: CallDirection;
+  status: 'ringing' | 'active' | 'ended';
+  phone_number: string;
+  record_id?: string;
+  record_type: CallRecordType;
+  record_name: string;
+  lead_unique_id?: string;
+  company_name?: string;
+  startedAtMs: number;
+  connectedAtMs?: number;
+  durationSec: number;
+  isMuted: boolean;
+  isOnHold: boolean;
+  disposition: CallDisposition;
+  notes: string;
+  recordingEnabled: boolean;
+  followUpTaskCreated?: boolean;
+}
+
+export interface BusinessCardScanResult {
+  fullName: string;
+  phone: string;
+  email: string;
+  company: string;
+  jobTitle: string;
+  city: string;
+  notes: string;
+  confidence: number;
+  source: 'gemini_vision' | 'preview_demo_fallback';
+}

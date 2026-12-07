@@ -12,6 +12,8 @@ import { ContactsPage } from './pages/ContactsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DealDetailPage } from './pages/DealDetailPage';
 import { DealsPage } from './pages/DealsPage';
+import { CadencesPage } from './pages/CadencesPage';
+import { AiAgentSettingsPage } from './pages/AiAgentSettingsPage';
 import { LeadDetailPage } from './pages/LeadDetailPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
@@ -34,15 +36,19 @@ import {
   TemplatesManagerPage,
   PipelinesSettingsPage,
   DataSharingSettingsPage,
-  WebformsBuilderPage,
   CurrenciesSettingsPage,
 } from './pages/EnterpriseSettingsPages';
+import { WebformsBuilderPage } from './pages/WebformsBuilderPage';
+import { PublicWebformPage } from './pages/PublicWebformPage';
+import { CasesPage } from './pages/CasesPage';
+import { CustomerPortalPage } from './pages/CustomerPortalPage';
 import { ApprovalsAndAuditPage } from './pages/ApprovalsAndAuditPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { AccountDetailPage } from './pages/AccountDetailPage';
 import { CalendarPage } from './pages/CalendarPage';
 import EmailSettingsPage from './pages/EmailSettingsPage';
+import { TelephonySettingsPage } from './pages/TelephonySettingsPage';
 import {
   DataDeletionStatusPage,
   PrivacyPolicyPage,
@@ -169,6 +175,8 @@ export default function App() {
           <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
           <Route path="/terms" element={<TermsOfServicePage />} />
           <Route path="/data-deletion-status" element={<DataDeletionStatusPage />} />
+          <Route path="/forms/:orgId/:formId" element={<PublicWebformPage />} />
+          <Route path="/portal/:orgId" element={<CustomerPortalPage />} />
 
           {/* Protected Application Routes inside AppShell */}
           <Route
@@ -186,6 +194,8 @@ export default function App() {
                     <Route path="/accounts/:id" element={<AccountDetailPage />} />
                     <Route path="/deals" element={<DealsPage />} />
                     <Route path="/deals/:id" element={<DealDetailPage />} />
+                    <Route path="/cases" element={<CasesPage />} />
+                    <Route path="/cadences" element={<CadencesPage />} />
                     <Route path="/quotes" element={<FinancialModulePage defaultTab="quotes" />} />
                     <Route path="/sales-orders" element={<FinancialModulePage defaultTab="sales_orders" />} />
                     <Route path="/invoices" element={<FinancialModulePage defaultTab="invoices" />} />
@@ -216,6 +226,7 @@ export default function App() {
                     <Route path="/settings/assignment-rules" element={<AssignmentRulesPage defaultTab="assignment" />} />
                     <Route path="/settings/scoring-rules" element={<AssignmentRulesPage defaultTab="scoring" />} />
                     <Route path="/settings/ai-scoring" element={<AssignmentRulesPage defaultTab="scoring" />} />
+                    <Route path="/settings/ai-agent" element={<AiAgentSettingsPage />} />
                     <Route path="/settings/meta" element={<MetaIntegrationPage defaultTab="meta" />} />
                     <Route path="/settings/whatsapp" element={<MetaIntegrationPage defaultTab="whatsapp" />} />
                     <Route path="/settings/social-channels" element={<MetaIntegrationPage defaultTab="social" />} />
@@ -228,6 +239,7 @@ export default function App() {
                     <Route path="/settings/business-hours" element={<SubscriptionPage defaultTab="company" />} />
                     <Route path="/settings/teams" element={<UsersManagementPage />} />
                     <Route path="/settings/email" element={<EmailSettingsPage />} />
+                    <Route path="/settings/telephony" element={<TelephonySettingsPage />} />
                     <Route path="/settings/validation-rules" element={<CustomFieldsBuilderPage />} />
                     <Route path="/settings/scheduled-actions" element={<WorkflowRulesPage />} />
                     <Route path="/settings/webhooks" element={<CustomFunctionsPage />} />

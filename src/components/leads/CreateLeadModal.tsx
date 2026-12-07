@@ -18,6 +18,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  ScanLine,
   Settings,
   Share2,
   SlidersHorizontal,
@@ -120,6 +121,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     getFieldAccess,
     createLead,
     importLeadsBatch,
+    openCardScanner,
   } = useCrm();
 
   const [formMode, setFormMode] = useState<'quick' | 'full'>('full');
@@ -582,6 +584,17 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openCardScanner('lead');
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-[12px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <ScanLine className="h-3.5 w-3.5 shrink-0" />
+              <span>مسح بطاقة عمل (AI OCR)</span>
+            </button>
             <div
               className="flex items-center bg-[#F1F5F9] p-1 rounded-lg border border-[#E2E8F0]"
               role="tablist"
